@@ -28,7 +28,7 @@ export interface FloorMap {
   readonly userMoved: boolean
 }
 
-export function createFloorMap(svg: SVGSVGElement, g: NavGraph, opts: { floor: string; onTapRoom?: (n: GraphNode) => void; planToggle?: HTMLElement; planCheckbox?: HTMLInputElement }): FloorMap {
+export function createFloorMap(svg: SVGSVGElement, g: NavGraph, opts: { floor: string; devPlan?: string | null; onTapRoom?: (n: GraphNode) => void; planToggle?: HTMLElement; planCheckbox?: HTMLInputElement }): FloorMap {
   const q = <T extends Element>(s: string) => svg.querySelector<T>(s)!
   const nodes = new Map(g.nodes.map((n) => [n.id, n]))
 
@@ -38,7 +38,8 @@ export function createFloorMap(svg: SVGSVGElement, g: NavGraph, opts: { floor: s
   let d = ''
   for (const e of g.edges) {
     const a = nodes.get(e.a)!, b = nodes.get(e.b)!
-    if (e.kind === 'corridor') d += `M${sx(a)},${sy(a)}L${sx(b)},${sy(b)}`
+    if (e.closed) svgEl('line', { class: 'closed', x1: sx(a), y1: sy(a), x2: sx(b), y2: sy(b) }, base)
+    else if (e.kind === 'corridor') d += `M${sx(a)},${sy(a)}L${sx(b)},${sy(b)}`
     else svgEl('line', { class: 'link', x1: sx(a), y1: sy(a), x2: sx(b), y2: sy(b) }, base)
   }
   hall.setAttribute('d', d)
@@ -60,7 +61,8 @@ export function createFloorMap(svg: SVGSVGElement, g: NavGraph, opts: { floor: s
   }
 
   // ---------- plan underlay: dev server only
-  fetch(`/private/floorplans/Drosdick_${opts.floor}_floor.svg`).then((r) => (r.ok && (r.headers.get('content-type') ?? '').includes('svg') ? r.text() : Promise.reject())).then((txt) => {
+  const planUrl = opts.devPlan ? `/private/floorplans/${opts.devPlan.replace('{floor}', opts.floor)}` : null
+  if (planUrl) fetch(planUrl).then((r) => (r.ok && (r.headers.get('content-type') ?? '').includes('svg') ? r.text() : Promise.reject())).then((txt) => {
     const map = new DOMParser().parseFromString(txt, 'image/svg+xml').querySelector('#map')
     if (!map) return
     const plan = q('#plan')

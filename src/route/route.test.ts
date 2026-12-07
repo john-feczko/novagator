@@ -7,7 +7,7 @@ import { Router, type Route } from './router.ts'
 import { directions } from './directions.ts'
 import { findPlace, parseQuery } from './places.ts'
 
-const g: NavGraph = JSON.parse(readFileSync(new URL('../data/floor3.graph.json', import.meta.url), 'utf8'))
+const g: NavGraph = JSON.parse(readFileSync(new URL('../buildings/drosdick/floor3.graph.json', import.meta.url), 'utf8'))
 const R = new Router(g)
 const rooms = Object.entries(g.rooms)
 const node = (room: string) => g.rooms[room].node

@@ -98,6 +98,7 @@ export class Router {
       const transitCost = node !== from && ROOMLIKE.has(here.type) ? roomPenalty : 0
       for (const { to: nxt, edge } of this.neighbors(node)) {
         if (nxt === prev) continue
+        if (edge.closed) continue // locked / no access (from the walkthrough)
         if (mode === 'accessible' && edge.stairs) continue
         let cost = edge.length + transitCost
         if (turnPenalty && prev && here.type === 'corridor' && this.nodes.get(prev)!.type === 'corridor' && this.nodes.get(nxt)!.type === 'corridor' &&

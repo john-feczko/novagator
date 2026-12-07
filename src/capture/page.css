@@ -1,0 +1,85 @@
+/* Walkthrough capture. Builds on src/route/page.css (colors, header, map). */
+#app.setup { display: block; height: auto; min-height: 100dvh; }
+.setupMain { max-width: 620px; margin: 0 auto; padding: 14px 14px calc(30px + env(safe-area-inset-bottom)); display: grid; gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.card h2 { margin: 0 0 6px; font-size: 17px; }
+.card p { margin: 0 0 10px; color: #374151; }
+.how ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: #374151; }
+.row { display: flex; gap: 8px; margin-top: 8px; }
+.row.wrap { flex-wrap: wrap; }
+.col { display: grid; gap: 8px; margin-top: 12px; }
+.setup button, .walk #sheet button, .menuCard button, label.file {
+  font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+.primary, label.file.primary { background: var(--blue) !important; color: #fff !important; border-color: var(--blue) !important; font-weight: 600; }
+.danger { color: var(--red) !important; }
+label.file { display: inline-block; }
+label.file input { display: none; }
+details { margin-top: 10px; }
+summary { cursor: pointer; color: var(--blue); }
+.msg { color: var(--red); margin-top: 8px; font-size: 14px; }
+
+/* walk layout: header / camera / map, with a bottom sheet over the map */
+#app.walk { display: grid; height: 100dvh; grid-template-rows: auto auto 1fr; }
+.walk header h1 { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.hbtn { margin-left: auto; background: rgba(255,255,255,.14); color: #fff; border: 0; border-radius: 8px; padding: 5px 11px; font: inherit; font-size: 13px; }
+#progress { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; opacity: .85; }
+#progress b { color: #93b4ff; }
+#camWrap { position: relative; background: #000; overflow: hidden; transition: height .2s; }
+#camWrap.small { height: 22dvh; }
+#camWrap.big { height: 50dvh; }
+#camWrap.flash::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: .7; }
+#video { width: 100%; height: 100%; object-fit: cover; display: block; }
+#camOff { position: absolute; inset: 0; display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 10px; }
+#camWrap.live #camOff { inset: auto 0 0 0; justify-content: flex-start; padding: 6px; }
+#camOff button { font: inherit; font-size: 14px; padding: 9px 14px; border-radius: 10px; border: 0; background: rgba(255,255,255,.9); }
+#camSize { position: absolute; right: 8px; top: 8px; width: 34px; height: 34px; border-radius: 9px; border: 0; background: rgba(0,0,0,.45); color: #fff; font-size: 17px; }
+#camInfo { position: absolute; left: 8px; top: 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,.45); padding: 3px 8px; border-radius: 7px; }
+#camInfo:empty { display: none; }
+#mapMain { display: block; min-height: 0; }
+#mapMain #stage { height: 100%; }
+#recenter { position: absolute; right: 12px; top: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 6px 12px; font: inherit; font-size: 13px; }
+#hint { position: absolute; left: 12px; top: 12px; right: 70px; font-size: 13px; color: var(--muted); pointer-events: none; }
+
+#sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 64dvh; overflow: auto; background: var(--card); z-index: 20;
+  border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.18); padding: 14px 14px calc(16px + env(safe-area-inset-bottom)); }
+@media (min-width: 760px) { #sheet { left: auto; right: 12px; bottom: 12px; width: 400px; border-radius: 18px; } }
+.sheetHead { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.sheetTitle { font-size: 17px; font-weight: 650; }
+.sheetSub { font-size: 12px; color: var(--muted); }
+.ok { color: var(--green); font-weight: 600; } .warn { color: #b45309; font-weight: 600; } .bad { color: var(--red); font-weight: 600; }
+.walk #sheet button.x { border: 0; padding: 4px 8px; font-size: 18px; align-self: flex-start; }
+.walk #sheet button.big { width: 100%; padding: 13px; font-size: 17px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.grid3 button { padding: 9px 4px !important; font-size: 13px !important; }
+#sheet h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 6px; }
+.links, .evs, #log { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.links li { display: grid; gap: 4px; }
+.lk i { color: var(--muted); font-style: normal; font-size: 12px; }
+.links .seg { background: #eef0f3; }
+.walk #sheet .links .seg button { border: 0; background: none; color: #374151; padding: 6px 8px; font-size: 12px; opacity: 1; }
+.walk #sheet .links .seg button.on { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 650; }
+.walk #sheet .links .seg button.on[data-v="locked"], .walk #sheet .links .seg button.on[data-v="no-access"] { color: var(--red); }
+.walk #sheet .links .seg button.on[data-v="staff-only"] { color: #b45309; }
+.evs li, #log li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.evs button, #log button { padding: 2px 9px !important; font-size: 15px; }
+#form { margin-top: 10px; }
+#form:empty { display: none; }
+.fl2 { display: grid; gap: 4px; font-size: 14px; color: #374151; margin-top: 6px; }
+.fl2 input, .fl2 textarea { font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; width: 100%; }
+.facing { position: relative; display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); gap: 4px; margin: 8px auto; width: max-content; }
+.walk #sheet .facing button { padding: 0; font-size: 22px; }
+.facing .fN { grid-area: 1 / 2; } .facing .fW { grid-area: 2 / 1; } .facing .fE { grid-area: 2 / 3; } .facing .fS { grid-area: 3 / 2; }
+.facing .fc { grid-area: 2 / 2; display: grid; place-items: center; font-size: 11px; color: var(--muted); }
+.walk #sheet .facing button.on, .walk #sheet .chips button.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 650; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.walk #sheet .chips button { padding: 7px 11px; font-size: 14px; }
+
+#menu { position: fixed; inset: 0; background: rgba(15,27,45,.5); z-index: 30; display: grid; place-items: end center; }
+#menu[hidden] { display: none; }
+.menuCard { background: var(--card); width: min(520px, 100%); max-height: 90dvh; overflow: auto; border-radius: 18px 18px 0 0; padding: 16px 16px calc(18px + env(safe-area-inset-bottom)); }
+.menuCard h2 { margin: 0 0 6px; }
+.kv { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; margin-top: 8px; }
+.kv input { font: inherit; font-size: 16px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; width: 140px; }
+#log { margin-top: 12px; }
+#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 40;
+  background: var(--navy); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw; box-shadow: 0 6px 20px rgba(0,0,0,.25); }

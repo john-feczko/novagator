@@ -1,0 +1,14 @@
+{
+  "id": "drosdick",
+  "name": "Drosdick Hall",
+  "campus": "Villanova University",
+  "status": "beta",
+  "updated": "2026-12-06",
+  "defaultFloor": "3",
+  "floors": [
+    { "id": "3", "label": "Floor 3", "graph": "floor3.graph.json", "plaques": "floor3.plaques.json" }
+  ],
+  "planNorthDeg": null,
+  "devPlan": "Drosdick_{floor}_floor.svg",
+  "notes": "Floor 3 built by hand in Phases 1-4 (graph checked in the editor, 85 plaques logged). The worked example for new buildings."
+}

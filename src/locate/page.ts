@@ -1,4 +1,4 @@
-// Phase 4 locate page: find out where you are on floor 3, then keep tracking
+// Phase 4 locate page: find out where you are in the chosen building (?b=), then keep tracking
 // you as you walk.
 //   Tier 1  "I'm at room ___"            always works
 //   Tier 2  scan a room-number plaque     the main fix; also calibrates the compass
@@ -9,20 +9,20 @@
 import '../route/page.css'
 import './page.css'
 import type { NavGraph } from '../graph/types.ts'
-import floor3 from '../data/floor3.graph.json'
-import plaqueData from '../data/floor3.plaques.json'
+import { buildingBar, loadFromUrl, pageUrl } from '../buildings/registry.ts'
 import { Router, type Route } from '../route/router.ts'
 import { directions, formatDistance, type Units } from '../route/directions.ts'
 import { findPlace, type Place } from '../route/places.ts'
 import { createFloorMap, svgEl, sx, sy } from '../ui/floormap.ts'
 import { FrameVote, rgbaToGray, type Box, type Gray } from './plaque.ts'
 import { createPlaqueReader, type PlaqueReader } from './ocr-browser.ts'
-import { placeForRoom, type PlaqueFile } from './plaques.ts'
+import { placeForRoom } from './plaques.ts'
 import { Compass, StepDetector, Tracker, wrap360 } from './tracker.ts'
 import { requestSensors, watchHeading, watchMotion, type SensorState } from './sensors.ts'
 
-const g = floor3 as NavGraph
-const P = (plaqueData as PlaqueFile).plaques
+const L = await loadFromUrl()
+const g: NavGraph = L.graph
+const P = L.plaques
 const R = new Router(g)
 const rooms = Object.keys(g.rooms)
 const sim = new URLSearchParams(location.search).has('sim')
@@ -36,7 +36,9 @@ const store = {
 const DEFAULT_STRIDE = 0.72
 let stride = Number(store.get('stride')) || DEFAULT_STRIDE
 let units: Units = store.get('units') === 'm' ? 'm' : 'ft'
-const savedOffset = store.get('compassOffset')
+// The compass offset depends on how the building's plan is drawn, so it's kept per building.
+const OFFSET_KEY = `compassOffset.${L.building.id}`
+const savedOffset = store.get(OFFSET_KEY)
 
 // ---------- state
 const tracker = new Tracker(g)
@@ -52,7 +54,7 @@ const log: string[] = []
 // ---------- layout
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
 <header>
-  <h1><b>Novagator</b> · Where am I? <span class="fl">Floor 3</span> <a href="./route.html">Routes</a></h1>
+  <h1><b>Novagator</b> · ${buildingBar(L, 'locate')} <a href="${pageUrl('route', L.building.id, L.floor.id)}">Routes</a></h1>
 </header>
 <main>
   <div id="stage">
@@ -120,7 +122,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
 </div>`
 const $ = <T extends Element>(s: string) => document.querySelector<T>(s)!
 const svg = $<SVGSVGElement>('#map')
-const fm = createFloorMap(svg, g, { floor: '3', planToggle: $<HTMLElement>('#plantog'), planCheckbox: $<HTMLInputElement>('#showplan') })
+const fm = createFloorMap(svg, g, { floor: L.floor.id, devPlan: L.building.devPlan, planToggle: $<HTMLElement>('#plantog'), planCheckbox: $<HTMLInputElement>('#showplan') })
 
 function note(msg: string) {
   log.unshift(`${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}  ${msg}`)
@@ -135,7 +137,7 @@ function setFix(room: string, method: 'scan' | 'manual') {
   let calibrated = false
   if (method === 'scan' && place.bearing !== null) {
     const off = compass.calibrate(place.bearing)
-    if (off !== null) { store.set('compassOffset', off.toFixed(1)); calibrated = true }
+    if (off !== null) { store.set(OFFSET_KEY, off.toFixed(1)); calibrated = true }
   }
   // Learn your step length from walking between two scanned plaques.
   if (method === 'scan' && lastFix?.method === 'scan' && lastFix.door && place.plaque && lastFix.room !== room) {
@@ -451,7 +453,7 @@ $<HTMLFormElement>('#destForm').addEventListener('submit', (e) => {
 $('#sensorBtn').addEventListener('click', () => void startSensors())
 $('#resetBtn').addEventListener('click', () => {
   stride = DEFAULT_STRIDE; compass.offset = null
-  store.del('stride'); store.del('compassOffset')
+  store.del('stride'); store.del(OFFSET_KEY)
   note('Calibration reset')
   update()
 })

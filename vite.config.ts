@@ -21,17 +21,18 @@ function graphEditorDevServer(): Plugin {
         res.setHeader('Content-Type', 'image/svg+xml')
         res.end(readFileSync(file))
       })
-      // Save the edited graph straight back into src/data/.
+      // Save the edited graph straight back into src/buildings/<id>/.
       server.middlewares.use('/__novagator/save-graph', (req, res) => {
         if (req.method !== 'POST') { res.statusCode = 405; return res.end() }
         let body = ''
         req.on('data', (c) => (body += c))
         req.on('end', () => {
           try {
-            const { floor, text } = JSON.parse(body)
-            if (!/^[A-Z0-9]{1,2}$/.test(floor)) throw new Error('bad floor')
+            const { building, file, text } = JSON.parse(body)
+            if (!/^[a-z0-9-]{1,40}$/.test(building)) throw new Error('bad building')
+            if (!/^floor[A-Z0-9]{1,2}\.graph\.json$/.test(file)) throw new Error('bad file name')
             JSON.parse(text) // must be valid JSON
-            writeFileSync(resolve(ROOT, `src/data/floor${floor}.graph.json`), text)
+            writeFileSync(resolve(ROOT, `src/buildings/${building}/${file}`), text)
             res.end('saved')
           } catch (e) {
             res.statusCode = 400
@@ -79,9 +80,11 @@ export default defineConfig({
     // Pages that ship to Vercel. graph.html (the editor) stays dev-only.
     rollupOptions: {
       input: {
-        main: resolve(ROOT, 'index.html'),
+        main: resolve(ROOT, 'index.html'),     // building picker
         route: resolve(ROOT, 'route.html'),
         locate: resolve(ROOT, 'locate.html'),
+        capture: resolve(ROOT, 'capture.html'), // walkthrough capture for new buildings
+        check: resolve(ROOT, 'check.html'),     // Phase 0 camera + sensor check
       },
     },
   },

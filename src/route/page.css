@@ -19,6 +19,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
 header { background: var(--navy); color: #fff; padding: calc(10px + env(safe-area-inset-top)) 16px 12px; }
 header h1 { margin: 0 0 8px; font-size: 15px; font-weight: 600; letter-spacing: .02em; opacity: .85; }
 header h1 b { color: #93b4ff; }
+header h1 .bldg, header h1 .flsel { color: #fff; text-decoration: none; font-weight: 600; }
+header h1 .flsel { font: inherit; font-weight: 500; background: rgba(255,255,255,.12); border: 0; border-radius: 6px; padding: 1px 4px; }
+header h1 a:not(.bldg) { color: #93b4ff; font-weight: 500; text-decoration: none; font-size: 13px; margin-left: 8px; }
 form { display: flex; gap: 8px; }
 #q { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 0; outline: none; }
 #q:focus { box-shadow: 0 0 0 3px #93b4ff; }
@@ -58,6 +61,7 @@ ol#steps { list-style: none; margin: 0; padding: 0; }
 /* map */
 .hall { stroke: var(--hall); stroke-linecap: round; stroke-linejoin: round; fill: none; }
 .link { stroke: #dfe3e9; stroke-width: .1; }
+.closed { stroke: var(--red); stroke-width: .35; stroke-dasharray: .6 .5; opacity: .7; }
 .plan-on .link { stroke: #c9ced6; }
 .room { fill: #9aa3b2; }
 .room.hit { fill: var(--blue); }

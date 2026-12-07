@@ -13,10 +13,11 @@ import { readPlaque, charWhitelist, type Gray } from '../src/locate/plaque.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const floor = process.argv.find((a) => /^\d$|^[BG]$/.test(a)) ?? '3'
+const building = process.argv.find((a) => a.startsWith('--building='))?.slice(11) ?? 'drosdick'
 const quick = process.argv.includes('--quick')
 const dir = `${ROOT}private/plaques/floor${floor}/`
 if (!existsSync(dir)) { console.error(`No photos in ${dir}`); process.exit(1) }
-const g = JSON.parse(readFileSync(`${ROOT}src/data/floor${floor}.graph.json`, 'utf8'))
+const g = JSON.parse(readFileSync(`${ROOT}src/buildings/${building}/floor${floor}.graph.json`, 'utf8'))
 const rooms = Object.keys(g.rooms)
 const files = readdirSync(dir).filter((f) => /\.jpe?g$/i.test(f)).sort()
 

@@ -1,6 +1,6 @@
 // Novagator — Phase 0 "hello camera" + device capability check
 // Replaces src/main.ts in a Vite vanilla-ts project.
-import './style.css'
+import '../style.css'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `

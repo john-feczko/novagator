@@ -176,6 +176,7 @@ function hasStraight(R: Router, prev: string, id: string): boolean {
 
 /** "by the elevators", "by Stair 4", "by the restrooms": anything findable at a turn. */
 function landmark(R: Router, n: GraphNode): string | null {
+  if (n.landmark) return `by ${n.landmark}` // seen on the walkthrough
   const near: GraphNode[] = []
   for (const a of R.neighbors(n.id)) {
     const m = R.nodes.get(a.to)!

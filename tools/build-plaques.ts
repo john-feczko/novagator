@@ -1,4 +1,4 @@
-// Build src/data/floor<N>.plaques.json from the Phase 1 plaque manifest.
+// Build src/buildings/<id>/floor<N>.plaques.json from the Phase 1 plaque manifest.
 //   npm run build-plaques            (floor 3)
 //
 // For each plaque logged with a facing direction (N/E/S/W, plan frame), find
@@ -16,7 +16,8 @@ import type { PlaqueInfo, PlaqueFile } from '../src/locate/plaques.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const floor = process.argv.find((a) => /^\d$|^[BG]$/.test(a)) ?? '3'
-const g: NavGraph = JSON.parse(readFileSync(`${ROOT}src/data/floor${floor}.graph.json`, 'utf8'))
+const building = process.argv.find((a) => a.startsWith('--building='))?.slice(11) ?? 'drosdick'
+const g: NavGraph = JSON.parse(readFileSync(`${ROOT}src/buildings/${building}/floor${floor}.graph.json`, 'utf8'))
 const csv = readFileSync(`${ROOT}private/plaques/floor${floor}/manifest.csv`, 'utf8')
 
 function parseCsv(text: string): string[][] {
@@ -86,9 +87,9 @@ const out: PlaqueFile = {
   note: 'Built by tools/build-plaques.ts from private/plaques manifest. faces = the way the plaque faces (plan frame: N = up the sheet). x/y = the door it hangs beside; stand = 1 m out from the wall.',
   plaques,
 }
-const path = `${ROOT}src/data/floor${floor}.plaques.json`
+const path = `${ROOT}src/buildings/${building}/floor${floor}.plaques.json`
 writeFileSync(path, JSON.stringify({ ...out, plaques: undefined }, null, 1).replace(/\n}$/, ',\n "plaques": [\n' + plaques.map((p) => '  ' + JSON.stringify(p)).join(',\n') + '\n ]\n}\n'))
-console.log(`Wrote ${plaques.length} plaques to src/data/floor${floor}.plaques.json`)
+console.log(`Wrote ${plaques.length} plaques to src/buildings/${building}/floor${floor}.plaques.json`)
 const flagged = plaques.filter((p) => p.check)
 if (flagged.length) console.log(`\nTo check (${flagged.length}):\n` + flagged.map((p) => `  ${p.room.padEnd(5)} ${p.check}`).join('\n'))
 for (const [k, v] of Object.entries(skipped)) console.log(`\nSkipped, ${k} (${v.length}): ${v.join(' ')}`)

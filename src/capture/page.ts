@@ -1,0 +1,681 @@
+// Walkthrough capture: check an AI-drafted building map on site.
+//
+// Load the draft (the zip or .json files the builder prompt produced), then
+// walk the floor with the phone. Tap a point on the map to say "I'm here",
+// mark locked doors and no-access hallways, log room-number plaques, snap
+// landmark photos, and drop pins on anything the draft missed. Export gives one
+// zip (walkthrough.json + photos + the draft) to hand back to the AI, which
+// turns it into the finished building folder. See kit/README.md.
+//
+// Everything is saved on the phone as you go, so a reload doesn't lose it.
+import '../route/page.css'
+import './page.css'
+import { strToU8, unzipSync, zipSync, strFromU8 } from 'fflate'
+import type { GraphEdge, GraphNode, NavGraph } from '../graph/types.ts'
+import { buildings, esc } from '../buildings/registry.ts'
+import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
+import { StepDetector } from '../locate/tracker.ts'
+import { requestSensors, watchHeading, watchMotion } from '../locate/sensors.ts'
+import { clearSession, deletePhoto, getPhoto, loadSession, savePhoto, saveSession, type AddKind, type ClosedStatus, type Ev, type Facing, type Session } from './store.ts'
+
+const app = document.querySelector<HTMLDivElement>('#app')!
+const $ = <T extends Element = HTMLElement>(s: string, root: ParentNode = document) => root.querySelector<T>(s)!
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+
+let S: Session | null = null
+
+// =====================================================================  setup
+async function showSetup() {
+  const saved = await loadSession()
+  app.className = 'setup'
+  app.innerHTML = `
+<header><h1><b>Novagator</b> · Walkthrough capture</h1></header>
+<main class="setupMain">
+  ${saved ? `
+  <section class="card">
+    <h2>Pick up where you left off</h2>
+    <p>${esc(saved.building.name)}, floor ${esc(saved.floor)} · ${saved.events.length} things logged · started ${new Date(saved.started).toLocaleDateString()}</p>
+    <div class="row"><button id="resume" class="primary">Resume</button><button id="discard" class="danger">Discard it</button></div>
+  </section>` : ''}
+  <section class="card">
+    <h2>1 · Load the draft map</h2>
+    <p>Pick the draft the AI made from the floor plan: the <b>.zip</b> it gave you, or its <b>building.json</b> and <b>floor…graph.json</b> files together.</p>
+    <label class="file primary">Choose draft files<input id="files" type="file" multiple accept=".zip,.json,application/json,application/zip"></label>
+    <details><summary>…or re-walk a building that's already in Novagator</summary>
+      <div class="row wrap">${buildings.map((b) => b.floors.map((f) => `<button class="existing" data-b="${b.id}" data-f="${f.id}">${esc(b.name)} · ${esc(f.label ?? `Floor ${f.id}`)}</button>`).join('')).join('')}</div>
+    </details>
+    <div id="setupMsg" class="msg"></div>
+  </section>
+  <section class="card" id="floorPick" hidden></section>
+  <section class="card how">
+    <h2>How the walk works</h2>
+    <ol>
+      <li><b>Start at a corner you can find on the map.</b> Tap that point and press <b>I'm here</b>. Do that at every junction, bend and stairwell you reach. The step count between check-ins tells the AI whether the map's distances are right.</li>
+      <li><b>Locked door or no way through?</b> Tap the point and set that connection to <b>Locked</b>, <b>No access</b> or <b>Staff only</b>. Routes will avoid it.</li>
+      <li><b>Room-number plaques:</b> tap the room (or its door), press <b>Plaque</b>, check the arrow points the way the plaque faces, and take the photo straight on. These let the app find people later.</li>
+      <li><b>Landmarks</b> (a trophy case, a lounge, a big window) make directions like "turn left by the trophy case". Add one at each turn if you can.</li>
+      <li><b>Something wrong on the map?</b> Use <b>Not here</b>, <b>Wrong number/name</b>, or tap an empty spot to pin something that's missing.</li>
+      <li>When you're done, <b>Export</b> and send the zip to the AI with the builder prompt.</li>
+    </ol>
+  </section>
+</main>`
+  if (saved) {
+    $('#resume').addEventListener('click', () => { S = saved; startWalk() })
+    $('#discard').addEventListener('click', async () => {
+      if (!confirm('Delete this walkthrough and its photos from the phone? Export it first if you need it.')) return
+      await clearSession(); showSetup()
+    })
+  }
+  $<HTMLInputElement>('#files').addEventListener('change', (e) => readDraft((e.target as HTMLInputElement).files))
+  app.querySelectorAll<HTMLButtonElement>('.existing').forEach((b) => b.addEventListener('click', () => loadExisting(b.dataset.b!, b.dataset.f!)))
+}
+
+async function readDraft(list: FileList | null) {
+  const msg = $('#setupMsg')
+  if (!list?.length) return
+  const files: Record<string, string> = {}
+  try {
+    for (const f of [...list]) {
+      if (/\.zip$/i.test(f.name)) {
+        const un = unzipSync(new Uint8Array(await f.arrayBuffer()))
+        for (const [path, data] of Object.entries(un)) if (/\.(json|md|txt)$/i.test(path) && !path.startsWith('__MACOSX')) files[path.split('/').pop()!] = strFromU8(data)
+      } else files[f.name] = await f.text()
+    }
+  } catch (e) { msg.textContent = `Couldn't read that: ${(e as Error).message}`; return }
+  const json: Record<string, unknown> = {}
+  for (const [name, text] of Object.entries(files)) if (name.endsWith('.json')) { try { json[name] = JSON.parse(text) } catch { /* skip */ } }
+  const graphs = Object.entries(json).filter(([, v]) => isGraph(v)) as [string, NavGraph][]
+  const manifest = Object.values(json).find((v) => isObj(v) && Array.isArray(v.floors) && typeof v.id === 'string' && !isGraph(v)) as Record<string, unknown> | undefined
+  if (!graphs.length) { msg.textContent = 'No floor graph found. Look for a file like floor2.graph.json (it has "nodes" and "edges").'; return }
+  const name = (manifest?.name as string) ?? graphs[0][1].building ?? 'New building'
+  const id = (manifest?.id as string) ?? slug(name)
+  pickFloor(graphs, (graphFile, graph) => newSession({ id, name, campus: manifest?.campus as string | undefined }, manifest ?? null, graphFile, graph,
+    Object.fromEntries(Object.entries(files).filter(([n]) => n !== graphFile && n !== 'building.json'))))
+}
+
+async function loadExisting(bid: string, fid: string) {
+  const b = buildings.find((x) => x.id === bid)!, f = b.floors.find((x) => x.id === fid)!
+  const mods = import.meta.glob<unknown>('../buildings/*/*.json', { import: 'default' })
+  const graph = (await mods[`../buildings/${bid}/${f.graph}`]()) as NavGraph
+  newSession({ id: b.id, name: b.name, campus: b.campus }, b, f.graph, structuredClone(graph), {})
+}
+
+function pickFloor(graphs: [string, NavGraph][], go: (file: string, g: NavGraph) => void) {
+  if (graphs.length === 1) return go(...graphs[0])
+  const box = $('#floorPick')
+  box.hidden = false
+  box.innerHTML = `<h2>2 · Which floor are you walking?</h2><div class="row wrap">${graphs.map(([f, g], i) => `<button data-i="${i}">${esc(f)} · ${g.nodes.length} points</button>`).join('')}</div>`
+  box.querySelectorAll<HTMLButtonElement>('button').forEach((b) => b.addEventListener('click', () => go(...graphs[Number(b.dataset.i)])))
+}
+
+async function newSession(building: Session['building'], manifest: unknown, graphFile: string, graph: NavGraph, extraFiles: Record<string, string>) {
+  const floor = graph.floors?.[0] ?? graphFile.match(/floor([A-Z0-9]+)/i)?.[1] ?? '?'
+  await clearSession()
+  S = { id: uid(), started: new Date().toISOString(), walker: '', building, manifest, floor, graphFile, graph, extraFiles, stride: 0.72, events: [] }
+  await saveSession(S)
+  startWalk()
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+const isGraph = (v: unknown) => isObj(v) && Array.isArray(v.nodes) && Array.isArray(v.edges)
+const slug = (s: string) => s.toLowerCase().replace(/hall$/, '').trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'building'
+
+// =====================================================================  walk
+let g: NavGraph, N: Map<string, GraphNode>, adj: Map<string, GraphEdge[]>, fm: FloorMap
+let selected: string | null = null
+let tapPoint: { x: number; y: number } | null = null
+let connectFrom: string | null = null
+let stream: MediaStream | null = null
+const steps = new StepDetector()
+let heading: number | null = null
+let walkSin = 0, walkCos = 0, lastCheckinSteps = 0
+let sensorsOn = false
+
+function startWalk() {
+  const s = S!
+  g = s.graph
+  N = new Map(g.nodes.map((n) => [n.id, n]))
+  adj = new Map(g.nodes.map((n) => [n.id, []]))
+  for (const e of g.edges) { adj.get(e.a)?.push(e); adj.get(e.b)?.push(e) }
+  app.className = 'walk'
+  app.innerHTML = `
+<header>
+  <h1><b>Novagator</b> · ${esc(s.building.name)} <span class="fl">Floor ${esc(s.floor)}</span>
+    <button id="menuBtn" class="hbtn" type="button">Menu</button></h1>
+  <div id="progress"></div>
+</header>
+<div id="camWrap" class="small">
+  <video id="video" playsinline muted autoplay></video>
+  <div id="camOff"><button id="camBtn" type="button">Turn on camera</button><button id="sensBtn" type="button">Turn on step counting</button></div>
+  <button id="camSize" type="button" aria-label="Bigger or smaller camera">⤢</button>
+  <div id="camInfo"></div>
+</div>
+<main id="mapMain">
+  <div id="stage">
+    <svg id="map"><g id="plan"></g><g id="base"></g><g id="rt"></g><g id="marks"></g><g id="taps"></g><g id="cap"></g></svg>
+    <label id="plantog"><input type="checkbox" id="showplan" checked> floor plan</label>
+    <button id="recenter" type="button">Fit</button>
+    <div id="hint">Tap a point on the map, then tell it what you see.</div>
+  </div>
+</main>
+<div id="sheet" hidden></div>
+<div id="menu" hidden>
+  <div class="menuCard">
+    <h2>Walkthrough</h2>
+    <div id="summary"></div>
+    <label class="kv">Your name or initials <input id="walker" type="text" value="${esc(s.walker)}" autocomplete="name"></label>
+    <label class="kv">Step length (m) <input id="stride" type="number" step="0.01" min="0.4" max="1.1" value="${s.stride}"></label>
+    <div class="col">
+      <button id="exportBtn" class="primary" type="button">Export zip for the AI</button>
+      <button id="shareBtn" type="button" hidden>Share / save to Files…</button>
+      <button id="logBtn" type="button">Everything logged (undo)</button>
+      <button id="endBtn" class="danger" type="button">Finish and start a different building</button>
+      <button id="closeMenu" type="button">Back to the map</button>
+    </div>
+    <ol id="log" hidden></ol>
+    <div id="exportMsg" class="msg"></div>
+  </div>
+</div>
+<input id="photoIn" type="file" accept="image/*" capture="environment" hidden>
+<div id="toast" hidden></div>`
+
+  const svg = $<SVGSVGElement>('#map')
+  fm = createFloorMap(svg, g, { floor: s.floor, devPlan: devPlanFor(s), planToggle: $<HTMLElement>('#plantog'), planCheckbox: $<HTMLInputElement>('#showplan') })
+  requestAnimationFrame(() => fm.fitAll())
+  $('#recenter').addEventListener('click', () => fm.fitAll())
+
+  // A tap (not a drag) picks the nearest point, or an empty spot.
+  let down: { x: number; y: number; n: number } | null = null
+  let pointers = 0
+  svg.addEventListener('pointerdown', (e) => { pointers++; down = pointers === 1 ? { x: e.clientX, y: e.clientY, n: 1 } : null })
+  svg.addEventListener('pointerup', (e) => {
+    pointers = Math.max(0, pointers - 1)
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) { down = null; return }
+    down = null
+    onMapTap(e.clientX, e.clientY)
+  })
+  svg.addEventListener('pointercancel', () => { pointers = 0; down = null })
+
+  $('#camBtn').addEventListener('click', startCamera)
+  $('#sensBtn').addEventListener('click', startSensors)
+  $('#camSize').addEventListener('click', () => { $('#camWrap').classList.toggle('small'); $('#camWrap').classList.toggle('big') })
+  $('#menuBtn').addEventListener('click', openMenu)
+  $('#closeMenu').addEventListener('click', () => { $('#menu').hidden = true })
+  $('#exportBtn').addEventListener('click', () => exportZip(false))
+  $('#shareBtn').addEventListener('click', () => exportZip(true))
+  $('#logBtn').addEventListener('click', () => { const l = $<HTMLOListElement>('#log'); l.hidden = !l.hidden; renderLog() })
+  $('#endBtn').addEventListener('click', async () => {
+    if (!confirm('Export first! This deletes the walkthrough and its photos from the phone.')) return
+    stopCamera(); await clearSession(); S = null; showSetup()
+  })
+  $<HTMLInputElement>('#walker').addEventListener('change', (e) => { s.walker = (e.target as HTMLInputElement).value.trim(); persist() })
+  $<HTMLInputElement>('#stride').addEventListener('change', (e) => { const v = Number((e.target as HTMLInputElement).value); if (v > 0.3 && v < 1.2) { s.stride = v; persist() } })
+  if ('share' in navigator && 'canShare' in navigator) $('#shareBtn').hidden = false
+
+  try { (navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<unknown> } }).wakeLock?.request('screen').catch(() => {}) } catch { /* not supported */ }
+  render()
+}
+
+function devPlanFor(s: Session): string | null {
+  const m = s.manifest as { devPlan?: string } | null
+  return m?.devPlan ?? null
+}
+
+// ---------------------------------------------------------------- camera + sensors
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    const v = $<HTMLVideoElement>('#video')
+    v.srcObject = stream
+    await v.play()
+    $('#camBtn').hidden = true
+    $('#camWrap').classList.add('live')
+  } catch (e) {
+    toast(`Camera didn't start (${(e as Error).name}). Photos will use the photo picker instead.`)
+  }
+  if (!sensorsOn) startSensors()
+}
+function stopCamera() { stream?.getTracks().forEach((t) => t.stop()); stream = null }
+
+async function startSensors() {
+  if (sensorsOn) return
+  const st = await requestSensors()
+  if (st !== 'granted') { toast(st === 'denied' ? 'Motion access was turned down, so steps won\'t be counted. That\'s OK.' : 'This device has no motion sensors.'); return }
+  sensorsOn = true
+  $('#sensBtn').hidden = true
+  watchHeading((deg) => { heading = deg; info() })
+  watchMotion((t, x, y, z) => {
+    if (steps.push(t, x, y, z)) {
+      if (heading !== null) { walkSin += Math.sin(heading * Math.PI / 180); walkCos += Math.cos(heading * Math.PI / 180) }
+      info()
+    }
+  })
+  info()
+}
+function info() {
+  const parts = []
+  if (sensorsOn) parts.push(`${steps.steps - lastCheckinSteps} steps since check-in`)
+  if (heading !== null) parts.push(`compass ${Math.round(heading)}°`)
+  $('#camInfo').textContent = parts.join(' · ')
+}
+
+/** Take a photo: a frame from the live camera, or the photo picker if the
+ *  camera is off. Saved on the phone; returns its id. */
+async function snap(): Promise<string | null> {
+  let blob: Blob | null = null
+  const v = $<HTMLVideoElement>('#video')
+  if (stream && v.videoWidth) {
+    const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight))
+    const c = document.createElement('canvas')
+    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k)
+    c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height)
+    blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.82))
+    $('#camWrap').classList.add('flash'); setTimeout(() => $('#camWrap').classList.remove('flash'), 180)
+  } else {
+    const input = $<HTMLInputElement>('#photoIn')
+    input.value = ''
+    const file = await new Promise<File | null>((res) => {
+      input.onchange = () => res(input.files?.[0] ?? null)
+      input.click()
+    })
+    if (file) blob = await shrink(file)
+  }
+  if (!blob) return null
+  const id = `p-${uid()}`
+  await savePhoto(id, blob)
+  return id
+}
+async function shrink(file: File): Promise<Blob> {
+  try {
+    const bmp = await createImageBitmap(file)
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
+    const c = document.createElement('canvas')
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+    return (await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.82))) ?? file
+  } catch { return file }
+}
+
+// ---------------------------------------------------------------- events
+type NewEv = Ev extends infer E ? E extends Ev ? Omit<E, 'id' | 't'> : never : never
+function add(e: NewEv, msg?: string) {
+  S!.events.push({ ...e, id: uid(), t: new Date().toISOString() } as Ev)
+  persist()
+  render()
+  if (msg) toast(msg)
+}
+async function removeEvent(id: string) {
+  const s = S!, i = s.events.findIndex((e) => e.id === id)
+  if (i < 0) return
+  const [e] = s.events.splice(i, 1)
+  if (e.photo) await deletePhoto(e.photo)
+  persist(); render(); renderLog()
+}
+let saveTimer = 0
+function persist() { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveSession(S!), 150) }
+
+/** What the walk has established so far (later events win). */
+function status() {
+  const visited = new Set<string>(), missing = new Set<string>(), closed = new Map<string, ClosedStatus>()
+  const plaques = new Map<string, Facing>(), landmarks = new Map<string, string>()
+  let here: string | null = null
+  for (const e of S!.events) {
+    if (e.type === 'checkin') { visited.add(e.node); missing.delete(e.node); here = e.node }
+    else if (e.type === 'missing') missing.add(e.node)
+    else if (e.type === 'closed') { const k = ekey(e.a, e.b); if (e.status === 'open') closed.delete(k); else closed.set(k, e.status) }
+    else if (e.type === 'plaque') plaques.set(e.room, e.faces)
+    else if (e.type === 'landmark') landmarks.set(e.node, e.text)
+  }
+  return { visited, missing, closed, plaques, landmarks, here }
+}
+const ekey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`)
+const toVisit = () => g.nodes.filter((n) => n.type !== 'room' && n.type !== 'space')
+
+// ---------------------------------------------------------------- drawing
+const STATUS_COLOR: Record<string, string> = { locked: '#dc2626', 'no-access': '#dc2626', 'staff-only': '#d97706' }
+function render() {
+  const st = status()
+  const cap = $<SVGGElement>('#cap')
+  cap.innerHTML = ''
+  for (const [k, v] of st.closed) {
+    const [a, b] = k.split('|').map((id) => N.get(id)!)
+    if (a && b) svgEl('line', { x1: sx(a), y1: sy(a), x2: sx(b), y2: sy(b), stroke: STATUS_COLOR[v], 'stroke-width': 0.45, 'stroke-dasharray': '.5 .4' }, cap)
+  }
+  for (const e of S!.events) {
+    if (e.type !== 'connect') continue
+    const a = N.get(e.a), b = N.get(e.b)
+    if (a && b) svgEl('line', { x1: sx(a), y1: sy(a), x2: sx(b), y2: sy(b), stroke: '#ea580c', 'stroke-width': 0.4 }, cap)
+  }
+  for (const n of g.nodes) {
+    const vis = st.visited.has(n.id), gone = st.missing.has(n.id)
+    const small = n.type === 'corridor' || n.type === 'door'
+    const fill = gone ? '#9ca3af' : vis ? '#16a34a' : n.type === 'door' ? '#86efac' : small ? '#cbd5e1' : 'none'
+    if (fill !== 'none') svgEl('circle', { cx: sx(n), cy: sy(n), r: small ? (vis ? 0.42 : 0.3) : 0.5, fill, stroke: n.inferred && !vis ? '#f59e0b' : 'none', 'stroke-width': 0.08 }, cap)
+    if (gone) svgEl('text', { x: sx(n), y: sy(n) + 0.25, 'font-size': 0.9, 'text-anchor': 'middle', fill: '#374151' }, cap).textContent = '×'
+    if (st.landmarks.has(n.id)) svgEl('text', { x: sx(n) + 0.5, y: sy(n) - 0.4, 'font-size': 0.9 }, cap).textContent = '★'
+  }
+  for (const e of S!.events) {
+    if (e.type !== 'add') continue
+    svgEl('circle', { cx: e.x, cy: -e.y, r: 0.55, fill: '#ea580c' }, cap)
+    svgEl('text', { x: e.x, y: -e.y - 0.8, 'font-size': 0.8, 'text-anchor': 'middle', fill: '#9a3412' }, cap).textContent = e.label || e.kind
+  }
+  if (st.here) { const h = N.get(st.here)!; svgEl('circle', { cx: sx(h), cy: sy(h), r: 0.9, fill: 'none', stroke: '#2563eb', 'stroke-width': 0.25 }, cap) }
+  if (selected) { const n = N.get(selected)!; svgEl('circle', { cx: sx(n), cy: sy(n), r: 1.2, fill: 'rgba(37,99,235,.18)', stroke: '#2563eb', 'stroke-width': 0.15 }, cap) }
+  if (tapPoint) svgEl('circle', { cx: tapPoint.x, cy: -tapPoint.y, r: 0.8, fill: 'rgba(234,88,12,.25)', stroke: '#ea580c', 'stroke-width': 0.15 }, cap)
+
+  const tv = toVisit(), done = tv.filter((n) => st.visited.has(n.id)).length
+  $('#progress').innerHTML = `<span>Checked <b>${done}</b>/${tv.length} points</span><span><b>${st.plaques.size}</b> plaques</span><span><b>${st.closed.size}</b> closed</span><span><b>${st.landmarks.size}</b> landmarks</span>`
+}
+
+// ---------------------------------------------------------------- tapping the map
+function onMapTap(cx: number, cy: number) {
+  const svg = $<SVGSVGElement>('#map')
+  const m = svg.getScreenCTM()
+  if (!m) return
+  const p = new DOMPoint(cx, cy).matrixTransform(m.inverse())
+  const world = { x: p.x, y: -p.y }
+  const reach = 26 / m.a // ~26 px in meters
+  let best: GraphNode | null = null, bd = Infinity
+  for (const n of g.nodes) {
+    const d = Math.hypot(n.x - world.x, n.y - world.y)
+    if (d < bd) { bd = d; best = n }
+  }
+  if (connectFrom) {
+    if (best && bd <= reach && best.id !== connectFrom) {
+      const a = N.get(connectFrom)!
+      const kind = a.type === 'door' || best.type === 'door' ? 'doorway' : 'corridor'
+      add({ type: 'connect', a: connectFrom, b: best.id, kind }, `Connected ${label(a)} → ${label(best)}`)
+    } else toast('Cancelled. Tap a point to connect to.')
+    connectFrom = null
+    return
+  }
+  if (best && bd <= reach) { selected = best.id; tapPoint = null; openNode(best) }
+  else { selected = null; tapPoint = { x: round(world.x), y: round(world.y) }; openAdd() }
+  render()
+}
+const round = (v: number) => Math.round(v * 100) / 100
+
+function label(n: GraphNode): string {
+  if (n.type === 'room') return `Room ${n.room ?? '?'}${n.name ? ` · ${n.name}` : ''}`
+  if (n.type === 'restroom') return n.name ?? `Restroom ${n.room ?? ''}`
+  if (n.type === 'door') return `Door${n.rooms?.length ? ` to ${n.rooms.join(' / ')}` : ''}`
+  if (n.type === 'corridor') return 'Hallway point'
+  if (n.type === 'space') return n.name ?? 'Space'
+  return n.name ?? n.type
+}
+const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖']
+function arrow(from: GraphNode, to: GraphNode) {
+  const a = (Math.atan2(to.x - from.x, to.y - from.y) * 180) / Math.PI
+  return ARROWS[((Math.round(a / 45) % 8) + 8) % 8]
+}
+const FACE_ARROW: Record<Facing, string> = { N: '↑', E: '→', S: '↓', W: '←' }
+
+/** Which way a room's plaque most likely faces: from its door toward the hallway. */
+function guessPlaque(n: GraphNode): { door: string | null; faces: Facing } {
+  const doors = n.type === 'door' ? [n] : (adj.get(n.id) ?? []).map((e) => N.get(e.a === n.id ? e.b : e.a)!).filter((m) => m.type === 'door')
+  for (const d of doors) {
+    for (const e of adj.get(d.id) ?? []) {
+      if (e.kind !== 'doorway') continue
+      const c = N.get(e.a === d.id ? e.b : e.a)!
+      if (c.type !== 'corridor') continue
+      const dx = c.x - d.x, dy = c.y - d.y
+      return { door: d.id, faces: Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : dy > 0 ? 'N' : 'S' }
+    }
+  }
+  return { door: doors[0]?.id ?? null, faces: 'S' }
+}
+
+// ---------------------------------------------------------------- the sheet
+function closeSheet() { $('#sheet').hidden = true; selected = null; tapPoint = null; render() }
+
+function openNode(n: GraphNode) {
+  const st = status()
+  const sheet = $<HTMLDivElement>('#sheet')
+  const roomy = n.type === 'room' || n.type === 'restroom' || n.type === 'door'
+  const links = (adj.get(n.id) ?? []).map((e) => ({ e, o: N.get(e.a === n.id ? e.b : e.a)! }))
+  const evs = S!.events.filter((e) => 'node' in e && e.node === n.id)
+  sheet.hidden = false
+  sheet.innerHTML = `
+  <div class="sheetHead">
+    <div><div class="sheetTitle">${esc(label(n))}</div>
+      <div class="sheetSub">${n.id}${n.inferred ? ' · <span class="warn">AI guess</span>' : ''}${st.visited.has(n.id) ? ' · <span class="ok">checked</span>' : ''}${st.missing.has(n.id) ? ' · <span class="bad">marked not here</span>' : ''}${st.landmarks.has(n.id) ? ` · ★ ${esc(st.landmarks.get(n.id)!)}` : ''}</div></div>
+    <button class="x" id="sheetX" aria-label="Close">✕</button>
+  </div>
+  <button id="aHere" class="primary big" type="button">✓ I'm here</button>
+  <div class="grid3">
+    <button id="aPhoto" type="button">📷 Photo</button>
+    <button id="aLandmark" type="button">★ Landmark</button>
+    <button id="aNote" type="button">📝 Note</button>
+    ${roomy ? '<button id="aPlaque" type="button">🔢 Plaque</button><button id="aRename" type="button">✏️ Wrong number/name</button>' : ''}
+    <button id="aMissing" type="button">✗ Not here</button>
+    <button id="aConnect" type="button">＋ Connect to…</button>
+  </div>
+  <div id="form"></div>
+  ${links.length ? `<h3>Ways out of here</h3><ul class="links">${links.map(({ e, o }, i) => {
+    const cur = st.closed.get(ekey(e.a, e.b)) ?? 'open'
+    return `<li><span class="lk">${arrow(n, o)} ${esc(label(o))} <i>${Math.round(e.length)} m</i></span>
+      <span class="seg" data-i="${i}">${(['open', 'locked', 'no-access', 'staff-only'] as ClosedStatus[]).map((v) => `<button type="button" data-v="${v}" class="${v === cur ? 'on' : ''}">${({ open: 'Open', locked: 'Locked', 'no-access': 'No access', 'staff-only': 'Staff' })[v]}</button>`).join('')}</span></li>`
+  }).join('')}</ul>` : ''}
+  ${evs.length ? `<h3>Logged here</h3><ul class="evs">${evs.map((e) => `<li>${esc(describe(e))} <button data-del="${e.id}" type="button" aria-label="Undo">↶</button></li>`).join('')}</ul>` : ''}`
+
+  $('#sheetX').addEventListener('click', closeSheet)
+  $('#aHere').addEventListener('click', () => checkin(n))
+  $('#aPhoto').addEventListener('click', async () => { const p = await snap(); if (p) add({ type: 'photo', node: n.id, photo: p }, 'Photo saved'); openNode(n) })
+  $('#aLandmark').addEventListener('click', () => textForm('What do you see here? Write it to fit "turn left by ___".', 'the trophy case', true, (text, photo) => add({ type: 'landmark', node: n.id, text: text.replace(/^by\s+/i, ''), photo }, 'Landmark added')))
+  $('#aNote').addEventListener('click', () => textForm('Note for the AI', 'e.g. hallway is narrower than drawn; door is a double door', true, (text, photo) => add({ type: 'note', node: n.id, note: text, photo }, 'Note saved')))
+  $('#aMissing').addEventListener('click', () => textForm('Not here: what is there instead? (optional)', 'e.g. it\'s a wall; the door is 3 m further east', false, (text) => add({ type: 'missing', node: n.id, note: text || undefined }, 'Marked as not here')))
+  $('#aConnect').addEventListener('click', () => { connectFrom = n.id; $('#sheet').hidden = true; toast('Now tap the point this connects to (a hallway or door the map is missing).') })
+  if (roomy) {
+    $('#aPlaque').addEventListener('click', () => plaqueForm(n))
+    $('#aRename').addEventListener('click', () => renameForm(n))
+  }
+  sheet.querySelectorAll<HTMLElement>('.seg').forEach((seg) => seg.querySelectorAll<HTMLButtonElement>('button').forEach((b) => b.addEventListener('click', () => {
+    const { e } = links[Number(seg.dataset.i)]
+    add({ type: 'closed', a: e.a, b: e.b, status: b.dataset.v as ClosedStatus }, b.dataset.v === 'open' ? 'Marked open' : 'Marked closed; routes will avoid it')
+    openNode(n)
+  })))
+  sheet.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => b.addEventListener('click', async () => { await removeEvent(b.dataset.del!); openNode(n) }))
+}
+
+function checkin(n: GraphNode) {
+  const st = status()
+  const taken = sensorsOn ? steps.steps - lastCheckinSteps : null
+  const walkHeading = walkSin || walkCos ? (((Math.atan2(walkSin, walkCos) * 180) / Math.PI) + 360) % 360 : null
+  add({ type: 'checkin', node: n.id, from: st.here, steps: st.here ? taken : null, walkHeading: st.here ? round1(walkHeading) : null, heading: round1(heading) },
+    `Checked in at ${label(n)}${taken && st.here ? ` · ${taken} steps ≈ ${Math.round(taken * S!.stride)} m` : ''}`)
+  lastCheckinSteps = steps.steps; walkSin = 0; walkCos = 0
+  closeSheet()
+  info()
+}
+const round1 = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10)
+
+function textForm(title: string, placeholder: string, withPhoto: boolean, save: (text: string, photo?: string) => void) {
+  const f = $('#form')
+  f.innerHTML = `<label class="fl2">${esc(title)}<textarea id="txt" rows="2" placeholder="${esc(placeholder)}"></textarea></label>
+  <div class="row">${withPhoto ? '<button id="saveP" class="primary" type="button">Save with photo</button>' : ''}<button id="saveT" type="button" class="${withPhoto ? '' : 'primary'}">Save</button></div>`
+  const txt = $<HTMLTextAreaElement>('#txt')
+  txt.focus()
+  const go = async (photo: boolean) => {
+    const v = txt.value.trim()
+    if (!v && withPhoto && !photo) { txt.focus(); return }
+    const p = photo ? await snap() : null
+    save(v, p ?? undefined)
+    if (selected) openNode(N.get(selected)!)
+  }
+  if (withPhoto) $('#saveP').addEventListener('click', () => go(true))
+  $('#saveT').addEventListener('click', () => go(false))
+}
+
+function plaqueForm(n: GraphNode) {
+  const guess = guessPlaque(n)
+  const room = n.room ?? n.rooms?.[0] ?? ''
+  let faces: Facing = guess.faces
+  const f = $('#form')
+  f.innerHTML = `<div class="fl2">Stand facing the plaque. Which way does the plaque face on the map? (It faces you.)</div>
+  <div class="facing">${(['N', 'W', 'E', 'S'] as Facing[]).map((d) => `<button type="button" data-d="${d}" class="f${d}${d === faces ? ' on' : ''}">${FACE_ARROW[d]}</button>`).join('')}<span class="fc">plaque</span></div>
+  <label class="fl2">Room number on the plaque <input id="plRoom" type="text" value="${esc(room)}" autocapitalize="characters"></label>
+  <div class="row"><button id="plSave" class="primary" type="button">Save with photo</button><button id="plNo" type="button">Save, no photo</button></div>`
+  f.querySelectorAll<HTMLButtonElement>('.facing button').forEach((b) => b.addEventListener('click', () => {
+    faces = b.dataset.d as Facing
+    f.querySelectorAll('.facing button').forEach((x) => x.classList.toggle('on', x === b))
+  }))
+  const go = async (photo: boolean) => {
+    const r = $<HTMLInputElement>('#plRoom').value.trim().toUpperCase()
+    if (!r) { $<HTMLInputElement>('#plRoom').focus(); return }
+    const p = photo ? await snap() : null
+    add({ type: 'plaque', node: n.id, room: r, door: n.type === 'door' ? n.id : guess.door, faces, heading: round1(heading), photo: p ?? undefined }, `Plaque ${r} logged`)
+    openNode(n)
+  }
+  $('#plSave').addEventListener('click', () => go(true))
+  $('#plNo').addEventListener('click', () => go(false))
+}
+
+function renameForm(n: GraphNode) {
+  const f = $('#form')
+  f.innerHTML = `<label class="fl2">Room number really is <input id="rnRoom" type="text" value="${esc(n.room ?? n.rooms?.[0] ?? '')}" autocapitalize="characters"></label>
+  <label class="fl2">Name on the sign (optional) <input id="rnName" type="text" value="${esc(n.name ?? '')}"></label>
+  <div class="row"><button id="rnSave" class="primary" type="button">Save</button></div>`
+  $('#rnSave').addEventListener('click', () => {
+    add({ type: 'rename', node: n.id, room: $<HTMLInputElement>('#rnRoom').value.trim().toUpperCase() || undefined, name: $<HTMLInputElement>('#rnName').value.trim() || undefined }, 'Correction saved')
+    openNode(n)
+  })
+}
+
+const KINDS: [AddKind, string][] = [['door', 'Door'], ['hallway', 'Hallway'], ['room', 'Room'], ['restroom', 'Restroom'], ['stairs', 'Stairs'], ['elevator', 'Elevator'], ['landmark', 'Landmark'], ['other', 'Other']]
+function openAdd() {
+  const p = tapPoint!
+  let near: GraphNode | null = null, nd = Infinity
+  for (const n of g.nodes) { const d = Math.hypot(n.x - p.x, n.y - p.y); if (d < nd) { nd = d; near = n } }
+  let kind: AddKind = 'door'
+  const sheet = $<HTMLDivElement>('#sheet')
+  sheet.hidden = false
+  sheet.innerHTML = `
+  <div class="sheetHead"><div><div class="sheetTitle">Something the map is missing</div><div class="sheetSub">Pinned at the orange circle${near ? ` · ${Math.round(nd)} m from ${esc(label(near))}` : ''}</div></div>
+    <button class="x" id="sheetX" aria-label="Close">✕</button></div>
+  <div class="chips">${KINDS.map(([k, t]) => `<button type="button" data-k="${k}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <label class="fl2">Label <input id="adLabel" type="text" placeholder="e.g. 214B, vending machines, side exit"></label>
+  <label class="fl2">Note (optional) <textarea id="adNote" rows="2" placeholder="e.g. connects the two halls; door from 214 into this hallway"></textarea></label>
+  <div class="row"><button id="adP" class="primary" type="button">Save with photo</button><button id="adS" type="button">Save</button></div>`
+  $('#sheetX').addEventListener('click', closeSheet)
+  sheet.querySelectorAll<HTMLButtonElement>('.chips button').forEach((b) => b.addEventListener('click', () => {
+    kind = b.dataset.k as AddKind
+    sheet.querySelectorAll('.chips button').forEach((x) => x.classList.toggle('on', x === b))
+  }))
+  const go = async (photo: boolean) => {
+    const ph = photo ? await snap() : null
+    add({ type: 'add', kind, x: p.x, y: p.y, near: near?.id ?? null, label: $<HTMLInputElement>('#adLabel').value.trim(), note: $<HTMLTextAreaElement>('#adNote').value.trim() || undefined, photo: ph ?? undefined }, 'Pinned')
+    closeSheet()
+  }
+  $('#adP').addEventListener('click', () => go(true))
+  $('#adS').addEventListener('click', () => go(false))
+}
+
+// ---------------------------------------------------------------- menu, log, export
+function describe(e: Ev): string {
+  const n = 'node' in e && e.node ? N.get(e.node) : null
+  const at = n ? label(n) : ''
+  switch (e.type) {
+    case 'checkin': return `Checked in: ${at}${e.steps !== null ? ` (${e.steps} steps)` : ''}`
+    case 'missing': return `Not here: ${at}${e.note ? ` (${e.note})` : ''}`
+    case 'closed': return `${e.status === 'open' ? 'Open' : e.status}: ${label(N.get(e.a)!)} ↔ ${label(N.get(e.b)!)}`
+    case 'plaque': return `Plaque ${e.room}, faces ${e.faces}${e.photo ? ' 📷' : ''}`
+    case 'landmark': return `Landmark: ${e.text}${e.photo ? ' 📷' : ''}`
+    case 'rename': return `Correction: ${[e.room, e.name].filter(Boolean).join(' · ')}`
+    case 'add': return `Missing ${e.kind}: ${e.label || '(no label)'}${e.photo ? ' 📷' : ''}`
+    case 'connect': return `New ${e.kind}: ${label(N.get(e.a)!)} → ${label(N.get(e.b)!)}`
+    case 'photo': return `Photo${at ? ` at ${at}` : ''}`
+    case 'note': return `Note${at ? ` at ${at}` : ''}: ${e.note ?? ''}`
+  }
+}
+
+function openMenu() {
+  const st = status(), tv = toVisit()
+  const photos = S!.events.filter((e) => e.photo).length
+  $('#summary').innerHTML = `<p>${S!.events.length} things logged · ${photos} photos<br>
+    ${tv.filter((n) => st.visited.has(n.id)).length} of ${tv.length} points checked · ${st.plaques.size} plaques · ${st.closed.size} closed connections · ${st.landmarks.size} landmarks</p>`
+  $('#menu').hidden = false
+  $('#exportMsg').textContent = ''
+}
+
+function renderLog() {
+  const l = $<HTMLOListElement>('#log')
+  if (l.hidden) return
+  l.innerHTML = [...S!.events].reverse().map((e) => `<li>${esc(describe(e))} <button data-del="${e.id}" type="button" aria-label="Undo">↶</button></li>`).join('') || '<li>Nothing yet.</li>'
+  l.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => b.addEventListener('click', () => removeEvent(b.dataset.del!)))
+}
+
+async function exportZip(share: boolean) {
+  const s = S!, msg = $('#exportMsg')
+  msg.textContent = 'Packing…'
+  const st = status()
+  const files: Record<string, Uint8Array> = {}
+  const events = []
+  for (const e of s.events) {
+    const out: Record<string, unknown> = { ...e }
+    if (e.photo) {
+      const blob = await getPhoto(e.photo)
+      if (blob) { const path = `photos/${e.photo}.jpg`; files[path] = new Uint8Array(await blob.arrayBuffer()); out.photo = path } else delete out.photo
+    }
+    events.push(out)
+  }
+  const tv = toVisit()
+  const walkthrough = {
+    format: 'novagator-walkthrough',
+    version: 1,
+    building: s.building,
+    floor: s.floor,
+    draftGraph: `draft/${s.graphFile}`,
+    walker: s.walker || null,
+    started: s.started,
+    exported: new Date().toISOString(),
+    device: navigator.userAgent,
+    stride: s.stride,
+    frame: s.graph.frame,
+    summary: {
+      events: s.events.length,
+      pointsToVisit: tv.length,
+      checked: tv.filter((n) => st.visited.has(n.id)).length,
+      notChecked: tv.filter((n) => !st.visited.has(n.id) && !st.missing.has(n.id)).map((n) => n.id),
+      missing: [...st.missing],
+      closed: [...st.closed].map(([k, v]) => ({ edge: k.split('|'), status: v })),
+      plaques: st.plaques.size,
+      landmarks: st.landmarks.size,
+    },
+    events,
+  }
+  files['walkthrough.json'] = strToU8(JSON.stringify(walkthrough, null, 1))
+  files[`draft/${s.graphFile}`] = strToU8(JSON.stringify(s.graph, null, 1))
+  if (s.manifest) files['draft/building.json'] = strToU8(JSON.stringify(s.manifest, null, 2))
+  for (const [name, text] of Object.entries(s.extraFiles)) files[`draft/${name}`] = strToU8(text)
+  files['README.txt'] = strToU8(`Novagator walkthrough of ${s.building.name}, floor ${s.floor}, exported ${today()}.
+Send this zip, the floor plan, and the Novagator builder prompt to the AI.
+walkthrough.json = everything logged on site (format described in the builder prompt, "Walkthrough format").
+draft/ = the draft map that was being checked. photos/ = photos referenced by events.
+`)
+  const zip = zipSync(files, { level: 6 })
+  const name = `${s.building.id}-floor${s.floor}-walkthrough-${today()}.zip`
+  const blob = new Blob([zip as BlobPart], { type: 'application/zip' })
+  const mb = (blob.size / 1e6).toFixed(1)
+  if (share) {
+    const file = new File([blob], name, { type: 'application/zip' })
+    try {
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); msg.textContent = `Shared ${name} (${mb} MB).`; return }
+    } catch (e) { if ((e as Error).name === 'AbortError') { msg.textContent = ''; return } }
+  }
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+  msg.textContent = `Saved ${name} (${mb} MB). Keep the walkthrough on the phone until the AI has built the floor.`
+}
+
+let toastTimer = 0
+function toast(t: string) {
+  const el = $<HTMLDivElement>('#toast')
+  el.textContent = t; el.hidden = false
+  clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { el.hidden = true }, 3200)
+}
+
+showSetup()

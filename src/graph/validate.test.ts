@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import type { NavGraph } from './types.ts'
 import { components, validate, indexNodes } from './validate.ts'
 
-const g: NavGraph = JSON.parse(readFileSync(new URL('../data/floor3.graph.json', import.meta.url), 'utf8'))
+const g: NavGraph = JSON.parse(readFileSync(new URL('../buildings/drosdick/floor3.graph.json', import.meta.url), 'utf8'))
 
 test('floor 3 graph has no errors', () => {
   const errors = validate(g).filter((p) => p.level === 'error')

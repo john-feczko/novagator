@@ -1,4 +1,5 @@
-// Navigation graph data model (Phase 2).
+// Navigation graph data model (Phase 2). One file per floor, per building:
+// src/buildings/<id>/floor<N>.graph.json. See src/buildings/README.md.
 // Coordinates are meters in the shared building frame: x right, y up on the
 // plan sheet, origin at the Stair 1 inner corner (same on every floor).
 
@@ -22,6 +23,8 @@ export interface GraphNode {
   rooms?: string[]     // for doors: the rooms this door leads into
   serves?: string | null // for elevators/stairs: floors served, e.g. "B-3"
   inferred?: boolean   // guessed by the generator; check on site / in the editor
+  landmark?: string    // something you can see from here, phrased to follow "by": "the trophy case"
+  verified?: string    // date this node was confirmed on a walkthrough (YYYY-MM-DD)
 }
 
 export type EdgeKind =
@@ -36,6 +39,9 @@ export interface GraphEdge {
   kind: EdgeKind
   inferred?: boolean
   stairs?: boolean
+  /** Can't be used for routing. Set from the walkthrough. */
+  closed?: 'locked' | 'no-access' | 'staff-only'
+  note?: string
 }
 
 export interface NavGraph {

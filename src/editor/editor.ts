@@ -1,12 +1,15 @@
 // Novagator graph editor (Phase 2). Dev tool: run `npm run dev`, open /graph.html.
 // Shows the navigation graph over the private floor plan and lets you fix it,
-// then saves back to src/data/floor3.graph.json.
+// then saves back to src/buildings/<id>/floor<N>.graph.json. Open as
+// /graph.html?b=<building id>&floor=<floor>.
 import './editor.css'
 import type { EdgeKind, GraphEdge, GraphNode, NavGraph, NodeType } from '../graph/types.ts'
 import { dist, refreshLengths, validate, type Problem } from '../graph/validate.ts'
-import floor3 from '../data/floor3.graph.json'
+import { loadFromUrl } from '../buildings/registry.ts'
 
-const FLOOR = '3'
+const L = await loadFromUrl()
+const FLOOR = L.floor.id
+const BUILDING = L.building.id
 const SVGNS = 'http://www.w3.org/2000/svg'
 const COLORS: Record<NodeType, string> = {
   corridor: '#8a8a85', door: '#2a8a3b', room: '#2456c4', restroom: '#0f8a8a',
@@ -14,7 +17,7 @@ const COLORS: Record<NodeType, string> = {
 }
 const EDGE_STYLE: Record<EdgeKind, string> = { corridor: '#555', doorway: '#2a8a3b', room: '#2456c4' }
 
-let g: NavGraph = structuredClone(floor3) as NavGraph
+let g: NavGraph = structuredClone(L.graph)
 let N = new Map<string, GraphNode>()
 const reindex = () => { N = new Map(g.nodes.map((n) => [n.id, n])) }
 reindex()
@@ -31,7 +34,7 @@ const snapshot = () => { undo.push(JSON.stringify(g)); if (undo.length > 60) und
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
 <header>
-  <h1>Novagator · Floor ${FLOOR} graph</h1>
+  <h1>Novagator · ${L.building.name} · Floor ${FLOOR} graph</h1>
   <div class="group" id="modes">
     <button data-mode="select" title="V">Select / move</button>
     <button data-mode="connect" title="C">Connect</button>
@@ -87,7 +90,7 @@ const zoomTo = (x: number, y: number, kk = 40) => {
 }
 
 // ---------- plan underlay (dev server only; never deployed)
-fetch(`/private/floorplans/Drosdick_${FLOOR}_floor.svg`).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((txt) => {
+(L.building.devPlan ? fetch(`/private/floorplans/${L.building.devPlan.replace('{floor}', FLOOR)}`) : Promise.reject('no plan')).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((txt) => {
   const doc = new DOMParser().parseFromString(txt, 'image/svg+xml')
   const map = doc.querySelector('#map')
   if (!map) throw new Error('no #map group')
@@ -378,20 +381,21 @@ function serialize(): string {
 $<HTMLButtonElement>('#save').onclick = async () => {
   const text = serialize()
   try {
-    const r = await fetch('/__novagator/save-graph', { method: 'POST', body: JSON.stringify({ floor: FLOOR, text }) })
+    const r = await fetch('/__novagator/save-graph', { method: 'POST', body: JSON.stringify({ building: BUILDING, file: L.floor.graph, text }) })
     if (!r.ok) throw new Error(await r.text())
-    dirty = false; status(`Saved to src/data/floor${FLOOR}.graph.json`)
+    dirty = false; status(`Saved to src/buildings/${BUILDING}/${L.floor.graph}`)
   } catch {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-    a.download = `floor${FLOOR}.graph.json`; a.click()
-    dirty = false; status('Dev server not reachable, so the file was downloaded instead. Put it in src/data/.')
+    a.download = L.floor.graph; a.click()
+    dirty = false; status('Dev server not reachable, so the file was downloaded instead. Put it in src/buildings/' + BUILDING + '/.')
   }
 }
 
 // ---------- go
 renderNow()
 // Fit to the floor plan extent (from floorplan_frame.json), or to the graph if it reaches further.
-const xs = [-48.7, 56.5, ...g.nodes.map((n) => n.x)], ys = [-18.8, 39.9, ...g.nodes.map((n) => n.y)]
+const extra = BUILDING === 'drosdick' ? { x: [-48.7, 56.5], y: [-18.8, 39.9] } : { x: [], y: [] }
+const xs = [...extra.x, ...g.nodes.map((n) => n.x)], ys = [...extra.y, ...g.nodes.map((n) => n.y)]
 requestAnimationFrame(() => fit(Math.min(...xs) - 1, Math.min(...ys) - 1, Math.max(...xs) + 1, Math.max(...ys) + 1))
 new ResizeObserver(() => applyCam()).observe(stage)

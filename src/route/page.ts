@@ -1,16 +1,17 @@
-// Phase 3 route page: type "from 301 to 318", see the route on the map and the
+// Phase 3 route page (for the building in ?b=): type "from 301 to 318", see the route on the map and the
 // turn-by-turn steps. Tap rooms on the map to pick start, then destination.
 // Deployed publicly; the facilities floor plan is only drawn when running
 // `npm run dev` (it lives in private/ and never ships).
 import './page.css'
 import type { GraphNode, NavGraph } from '../graph/types.ts'
-import floor3 from '../data/floor3.graph.json'
+import { buildingBar, loadFromUrl, pageUrl } from '../buildings/registry.ts'
 import { Router, type Route, type RouteMode } from './router.ts'
 import { directions, formatDistance, type Step, type StepIcon, type Units } from './directions.ts'
 import { findPlace, parseQuery, type Place } from './places.ts'
 import { createFloorMap, svgEl, sx, sy } from '../ui/floormap.ts'
 
-const g = floor3 as NavGraph
+const L = await loadFromUrl()
+const g: NavGraph = L.graph
 const R = new Router(g)
 
 let mode: RouteMode = 'shortest'
@@ -21,7 +22,7 @@ let pickFrom: string | null = null // room picked by tapping, waiting for a dest
 // ---------- layout
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
 <header>
-  <h1><b>Novagator</b> · Floor 3 routing</h1>
+  <h1><b>Novagator</b> · ${buildingBar(L, 'route')} routing <a href="${pageUrl('locate', L.building.id, L.floor.id)}">Where am I?</a></h1>
   <form id="f" autocomplete="off">
     <input id="q" type="text" inputmode="text" enterkeyhint="go" placeholder="from 301 to 318" aria-label="Route">
     <button id="go">Go</button>
@@ -54,7 +55,7 @@ const svg = $<SVGSVGElement>('#map'), q = $<HTMLInputElement>('#q')
 const el = svgEl
 
 // ---------- map (drawn from the graph; floor plan underneath on the dev server)
-const fm = createFloorMap(svg, g, { floor: '3', onTapRoom: tapRoom, planToggle: $<HTMLElement>('#plantog'), planCheckbox: $<HTMLInputElement>('#showplan') })
+const fm = createFloorMap(svg, g, { floor: L.floor.id, devPlan: L.building.devPlan, onTapRoom: tapRoom, planToggle: $<HTMLElement>('#plantog'), planCheckbox: $<HTMLInputElement>('#showplan') })
 const fitAll = () => fm.fitAll()
 function fitRoute() {
   if (!current) return fitAll()

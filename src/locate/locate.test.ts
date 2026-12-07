@@ -8,8 +8,8 @@ import { matchRoom, FrameVote, charWhitelist, ocrDistance } from './plaque.ts'
 import { StepDetector, Compass, Tracker, angDiff, wrap360 } from './tracker.ts'
 import { placeForRoom, readingBearing, type PlaqueFile } from './plaques.ts'
 
-const g: NavGraph = JSON.parse(readFileSync(new URL('../data/floor3.graph.json', import.meta.url), 'utf8'))
-const P: PlaqueFile = JSON.parse(readFileSync(new URL('../data/floor3.plaques.json', import.meta.url), 'utf8'))
+const g: NavGraph = JSON.parse(readFileSync(new URL('../buildings/drosdick/floor3.graph.json', import.meta.url), 'utf8'))
+const P: PlaqueFile = JSON.parse(readFileSync(new URL('../buildings/drosdick/floor3.plaques.json', import.meta.url), 'utf8'))
 const rooms = Object.keys(g.rooms)
 
 // Small seeded RNG so the simulated walks are the same every run.
