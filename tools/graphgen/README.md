@@ -1,6 +1,6 @@
 # Graph generator (floor 3, first pass)
 
-Python scripts that generated `src/data/floor3.graph.json` from the private floor plan
+Python scripts that generated `src/buildings/drosdick/floor3.graph.json` from the private floor plan
 SVG and the Phase 1 field log. Needs Python 3 with numpy, opencv-python and openpyxl.
 
 Run in order from this folder:

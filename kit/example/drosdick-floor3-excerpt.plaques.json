@@ -1,0 +1,14 @@
+{
+ "floor": "3",
+ "generated": "2026-11-03",
+ "plaques": [
+  {"room": "368", "faces": "N", "door": "3-D098", "x": 17.31, "y": -3.34, "stand": {"x": 17.31, "y": -2.34}, "photo": true},
+  {"room": "371", "faces": "S", "door": "3-D095", "x": 15.97, "y": -0.66, "stand": {"x": 15.97, "y": -1.66}, "photo": true},
+  {"room": "372", "faces": "E", "door": "3-D114", "x": 5.82, "y": -1.79, "stand": {"x": 6.82, "y": -1.79}, "photo": true},
+  {"room": "372A", "faces": "E", "door": "3-D106", "x": 6.67, "y": -3.97, "stand": {"x": 7.67, "y": -3.97}, "photo": true},
+  {"room": "372C", "faces": "N", "door": "3-D097", "x": 10.33, "y": -2.85, "stand": {"x": 10.33, "y": -1.85}, "photo": true},
+  {"room": "373", "faces": "S", "door": "3-D096", "x": 14.28, "y": -0.52, "stand": {"x": 14.28, "y": -1.52}, "photo": true},
+  {"room": "374", "faces": "W", "door": "3-D115", "x": 11.88, "y": 4.41, "stand": {"x": 10.88, "y": 4.41}, "photo": true},
+  {"room": "376", "faces": "W", "door": "3-D119", "x": 11.67, "y": 12.94, "stand": {"x": 10.67, "y": 12.94}, "photo": true}
+ ]
+}

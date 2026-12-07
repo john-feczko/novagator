@@ -1,8 +1,24 @@
 # Novagator
 
-Indoor navigation web app for a large Villanova class building. Scan a room-number plaque to find where you are, pick a destination, and follow on-screen directions to get there.
+Indoor navigation web app for campus buildings. Pick your building, scan a room-number plaque to find where you are, pick a destination, and follow on-screen directions to get there. Drosdick Hall was built by hand; new buildings are made from a floor plan and one walkthrough (see `kit/README.md`).
 
 **Live:** https://novagator.vercel.app
+
+## Pages
+
+| Page | What it does |
+|---|---|
+| `/` | Building picker |
+| `/locate.html?b=<id>` | Where am I? (plaque scan, tracking, live directions) |
+| `/route.html?b=<id>` | Route planner |
+| `/capture.html` | Walkthrough capture, for checking a new building's draft map on site |
+| `/graph.html?b=<id>` | Graph editor (dev server only) |
+| `/check.html` | Phase 0 camera and sensor check |
+
+## Where things live
+
+- `src/buildings/<id>/`: each building's data (manifest, floor graphs, plaques). See `src/buildings/README.md`.
+- `kit/`: the builder prompt, the validator and the worked example for adding buildings. See `kit/README.md`.
 
 ## Stack
 
@@ -34,7 +50,7 @@ The camera and motion sensors only work over HTTPS. To test them on a phone, use
 
 ## Phase 4: localization (floor 3)
 
-Try it: open https://novagator.vercel.app/locate.html on the iPhone (camera and motion sensors need HTTPS). On a computer, `npm run dev` and open http://localhost:5173/locate.html?sim. In sim mode, ← → turn and ↑ takes a step, and "Use a photo" scans a plaque photo instead of using the camera.
+Try it: open https://novagator.vercel.app/locate.html?b=drosdick on the iPhone (camera and motion sensors need HTTPS). On a computer, `npm run dev` and open http://localhost:5173/locate.html?b=drosdick&sim. In sim mode, ← → turn and ↑ takes a step, and "Use a photo" scans a plaque photo instead of using the camera.
 
 How it finds you, from most to least reliable:
 1. **Scan a plaque.** Fit the plaque in the on-screen box, and it reads continuously until 2 of 3 frames agree. Scanning also calibrates the compass: you're facing the wall, and the plaque database knows which way that wall faces.
@@ -53,7 +69,7 @@ Plaque reading (`src/locate/plaque.ts`) works the same way on every plaque style
 
 Tesseract runs from this site, not a CDN. It's about 7 MB on the first scan and cached on the phone after that.
 
-Data: `src/data/floor3.plaques.json` lists 85 plaques: which door each one hangs beside and which way it faces. It's built from `private/plaques/floor3/manifest.csv` by `npm run build-plaques`. Plaques the builder wasn't sure about have a `check` note (8 of them: two-door rooms and suite offices).
+Data: `src/buildings/drosdick/floor3.plaques.json` lists 85 plaques: which door each one hangs beside and which way it faces. It's built from `private/plaques/floor3/manifest.csv` by `npm run build-plaques`. Plaques the builder wasn't sure about have a `check` note (8 of them: two-door rooms and suite offices).
 
 Measuring:
 - `npm run ocr-eval` reads every photo in `private/plaques/floor3/`, as taken and distorted (dim, tilted ±10°, blurred, farther away, off-center). Latest run, 581 frames: 98.5% correct, **0 wrong rooms**, 9 with no answer (the app just reads the next frame).
@@ -69,7 +85,7 @@ Code in `src/locate/`: `plaque.ts` (image + matching), `ocr-browser.ts` (Tessera
 
 ## Phase 3: routing (floor 3)
 
-Try it: `npm run dev`, then open http://localhost:5173/route.html (or https://novagator.vercel.app/route.html). Type `from 301 to 318`, or tap a room for the start and another for the destination. Running locally draws the floor plan underneath; the deployed page draws the map from the graph only, so the plans stay private. The URL keeps the query (`?q=...&mode=...`), so a route can be shared as a link.
+Try it: `npm run dev`, then open http://localhost:5173/route.html?b=drosdick (or https://novagator.vercel.app/route.html?b=drosdick). Type `from 301 to 318`, or tap a room for the start and another for the destination. Running locally draws the floor plan underneath; the deployed page draws the map from the graph only, so the plans stay private. The URL keeps the query (`?q=...&mode=...`), so a route can be shared as a link.
 
 What you can type:
 - Room numbers: `318`, `Room 318`, `rm 3-18`, `309a`
@@ -103,7 +119,7 @@ To join floors later, add edges between matching stair and elevator nodes on eac
 
 ## Phase 2: navigation graph (floor 3)
 
-`src/data/floor3.graph.json` is the floor 3 navigation graph: 755 nodes and 858 edges, in meters in the shared building frame (origin at the Stair 1 inner corner, x right, y up on the plan sheet).
+`src/buildings/drosdick/floor3.graph.json` is the floor 3 navigation graph: 755 nodes and 858 edges, in meters in the shared building frame (origin at the Stair 1 inner corner, x right, y up on the plan sheet).
 
 - **Nodes:** `corridor` (points on hallway centerlines), `door`, `room` / `restroom` (destinations, keyed by room number), `space` (unnumbered vestibules and suite hallways), `elevator`, `stairs`.
 - **Edges:** `corridor` (along a hallway), `doorway` (hallway to door), `room` (door to room interior). Edges on stairs carry `stairs: true`.
@@ -118,13 +134,13 @@ It was generated from the floor plan's wall and door layers: walkable areas were
 npm run dev
 ```
 
-Then open http://localhost:5173/graph.html. It draws the graph over the floor plan. The plan is loaded from `private/floorplans/` by the dev server only, so it never gets deployed.
+Then open http://localhost:5173/graph.html?b=drosdick. It draws the graph over the floor plan. The plan is loaded from `private/floorplans/` by the dev server only, so it never gets deployed.
 
 - **Select / move (V):** click a node or edge to see and edit it; drag a node to move it.
 - **Connect (C):** click two nodes to join them; keep clicking to chain.
 - **Add node (N):** pick a type, then click. A corridor node clicked onto an edge splits that edge.
 - **Delete (D)**, the Delete key, Undo (Ctrl+Z), and room search.
-- **Save** writes back to `src/data/floor3.graph.json`, one node or edge per line so git diffs stay readable.
+- **Save** writes back to `src/buildings/drosdick/floor3.graph.json`, one node or edge per line so git diffs stay readable.
 
 The side panel lists problems (anything unreachable) and every guessed item to check.
 
