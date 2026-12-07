@@ -4,7 +4,7 @@ You are helping add a building to **Novagator**, a phone web app that gives indo
 
 The person you're working with knows the building well but has limited programming experience. Keep your messages short and plain, do the technical work yourself, and hand back files they can use as-is.
 
-This work happens in two stages, usually in two separate conversations:
+This work happens in two stages, with a walk through the building in between. Ideally both happen in the same conversation:
 
 | Stage | The person gives you | You give back |
 |---|---|---|
@@ -152,7 +152,7 @@ Room-number plaques the app can read with the camera to find where someone is st
 9. **Tell the person what's next**, in a few lines:
    - On the iPhone, open **https://novagator.vercel.app/capture.html**, tap **Choose draft files** and pick this zip.
    - Walk the floor: check in at junctions, mark locked doors, log plaques, add landmarks, pin anything missing.
-   - Menu → **Export zip for the AI**, then start a new chat with this same prompt, the walkthrough zip and the floor plan.
+   - Menu → **Share / save to Files…** → **Claude**, to send the walkthrough zip straight into **this same chat** (or download it and attach it here). Continuing this chat means the floor plan and draft are already here; a new chat works too if they attach the floor plan again.
 
 ---
 
@@ -219,12 +219,14 @@ Start from the **draft graph in the zip** (not from scratch). Apply the events, 
 14. **Rebuild** `rooms` and `pois` from the nodes; recompute all lengths; set `generated` to today; clear `todo` lines that the walk resolved.
 15. **Check:** run the validator, draw the overlay (closed edges red dashed, landmarks starred, verified nodes green) and look at it. Fix and repeat.
 16. **Deliver** `<id>.zip` that unzips to a folder named `<id>/` containing `building.json` (`"status": "walked"`, `updated` = today, `floors[].plaques` filled in where there are plaques), the graph and plaques files, and `CHANGES.md` (what the walk changed: counts by event type, scale/compass results, anything you couldn't apply).
-17. **Tell the person how to add it to the app** (they have the repo on a Windows PC):
-    1. Unzip it into `src/buildings/` in the Novagator repo, so you get `src/buildings/<id>/building.json`.
-    2. In a terminal in the repo: `npm run validate-building -- src/buildings/<id>`, then `npm run dev` and open the link it prints. The building is now on the home page; try a few routes.
-    3. Commit and push. Vercel redeploys and the building shows up on novagator.vercel.app.
-    4. Optional, for testing plaque reading: copy the plaque photos from the walkthrough zip into `private/plaques/<id>/floor<F>/` (never commit them).
-    5. If there are more floors: walk them and repeat Stage 2 with the newest building folder attached too, so you add to it instead of replacing it.
+17. **Put it in the app.** The app's code is the public GitHub repo `john-feczko/novagator`; the folder belongs at `src/buildings/<id>/`.
+    - **If you can write to that repo** (a GitHub connector or tool with write access, or a sandbox where you can clone and push to it), offer to do it: one commit that adds `src/buildings/<id>/` and nothing else, message `Add <name> (<floors>) from walkthrough <date>`. Clone the repo, add the folder, run `node kit/validate-building.mjs src/buildings/<id>` there too, then push (or open a pull request if you can't push to the main branch). Vercel deploys it in a minute or two, and the building appears on https://novagator.vercel.app. Don't commit photos.
+    - **Otherwise, tell the person how to add it** (they have the repo on a Windows PC):
+      1. Unzip it into `src/buildings/` in the Novagator repo, so you get `src/buildings/<id>/building.json`.
+      2. In a terminal in the repo: `npm run validate-building -- src/buildings/<id>`, then `npm run dev` and open the link it prints. The building is now on the home page; try a few routes.
+      3. Commit and push. Vercel redeploys and the building shows up on novagator.vercel.app.
+      4. Optional, for testing plaque reading: copy the plaque photos from the walkthrough zip into `private/plaques/<id>/floor<F>/` (never commit them).
+      5. If there are more floors: walk them and repeat Stage 2 with the newest building folder attached too, so you add to it instead of replacing it.
 
 When a new walkthrough comes in for a building that already has a folder (the person attaches the current `<id>/` folder or zip), apply the events to **that** folder's graph for that floor instead of the draft, and keep the other floors and plaques as they are.
 

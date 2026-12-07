@@ -13,15 +13,25 @@ floor plan ──► AI + builder prompt ──► draft zip ──► capture a
 
 | File | What it is |
 |---|---|
-| `NOVAGATOR_BUILDER_PROMPT.md` | **The prompt.** Send it to Claude (or another AI with a code sandbox) with your files. It works with no other context. Generated, don't edit by hand. |
+| `novagator-builder.skill` | **The Claude skill.** Add it to Claude once; after that, any chat where you drop in a floor plan or walkthrough zip knows what to do. Generated. |
+| `skill/novagator-builder/` | The same skill, unzipped. Generated. |
+| `NOVAGATOR_BUILDER_PROMPT.md` | **The prompt**, for AIs that don't take skills. Send it to Claude (or another AI with a code sandbox) with your files. It works with no other context. Generated, don't edit by hand. |
 | `prompt-template.md` | The prompt's source text. Edit this, then run `npm run build-prompt`. |
 | `example/` | Part of Drosdick floor 3 (graph + plaques), pasted into the prompt as the worked example. |
 | `validate-building.mjs` | Checks a building folder. Pasted into the prompt too, so the AI can run it. |
-| `build-prompt.mjs` | Puts the three files above together into the prompt. |
+| `build-prompt.mjs` | Builds the prompt and the skill from the template, example and validator (`npm run build-prompt`). |
 
-## Steps
+## Steps (in Claude, with the skill added)
 
-1. **Draft (Stage 1).** New chat with Claude. Attach `NOVAGATOR_BUILDER_PROMPT.md` (or paste it) and the floor plan PDF(s). You get `<id>-draft.zip` and a picture of the map over the plan. Look at the picture; if something is badly off, say so in the same chat.
+All in one chat:
+
+1. **Draft.** Drop in the floor plan PDF: "Make a Novagator for this."
+2. **Walk** with https://novagator.vercel.app/capture.html (load the draft zip), then Menu → **Share** → **Claude**, back into the same chat.
+3. **Finish.** Claude builds the folder. If that chat can write to the GitHub repo, it commits it and Vercel deploys; otherwise you get a zip to unzip into `src/buildings/` and push.
+
+## Steps (any AI, with the prompt)
+
+1. **Draft (Stage 1).** New chat. Attach `NOVAGATOR_BUILDER_PROMPT.md` (or paste it) and the floor plan PDF(s). You get `<id>-draft.zip` and a picture of the map over the plan. Look at the picture; if something is badly off, say so in the same chat.
 2. **Walk.** On the iPhone, open https://novagator.vercel.app/capture.html → **Choose draft files** → the draft zip. Turn on the camera (it also turns on step counting). Then:
    - Tap a point and press **I'm here** at every junction, bend and stair you reach.
    - Locked door or no way through → tap the point and set that connection to **Locked / No access / Staff**.
