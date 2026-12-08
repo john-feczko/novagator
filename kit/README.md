@@ -13,6 +13,8 @@ floor plan ──► AI + builder prompt ──► draft zip ──► capture a
 
 | File | What it is |
 |---|---|
+| `NOVAGATOR_NEW_FLOOR_PROMPT.md` | **Paste prompt for a new floor.** Draft map + walkthrough page, then the phone publishes it. Generated. |
+| `make_walkthrough_page.py` | Makes the walkthrough page (draft packed into the Start button's link). Pasted into the prompts. |
 | `novagator-builder.skill` | **The Claude skill.** Add it to Claude once; after that, any chat where you drop in a floor plan or walkthrough zip knows what to do. Generated. |
 | `skill/novagator-builder/` | The same skill, unzipped. Generated. |
 | `NOVAGATOR_BUILDER_PROMPT.md` | **The prompt**, for AIs that don't take skills. Send it to Claude (or another AI with a code sandbox) with your files. It works with no other context. Generated, don't edit by hand. |
@@ -20,6 +22,15 @@ floor plan ──► AI + builder prompt ──► draft zip ──► capture a
 | `example/` | Part of Drosdick floor 3 (graph + plaques), pasted into the prompt as the worked example. |
 | `validate-building.mjs` | Checks a building folder. Pasted into the prompt too, so the AI can run it. |
 | `build-prompt.mjs` | Builds the prompt and the skill from the template, example and validator (`npm run build-prompt`). |
+
+## Fastest: paste prompt (new floor → live, no git)
+
+1. New Claude chat. Paste `NOVAGATOR_NEW_FLOOR_PROMPT.md` and attach the floor plan PDF. Send.
+2. Claude replies with a **walkthrough page** (draft map + **Start walkthrough** button). Open it on the iPhone and tap the button: the capture app opens with the draft loaded.
+3. Walk the floor, then Menu → **Finish & publish to Novagator**. The floor is live on the home page.
+
+Published floors are stored in Vercel Blob (`api/`), not in the repo. To make one permanent in the repo, download its files from the Blob store into `src/buildings/<id>/`.
+To require a code for publishing, set `NOVAGATOR_PUBLISH_CODE` in the Vercel project's environment variables.
 
 ## Steps (in Claude, with the skill added)
 

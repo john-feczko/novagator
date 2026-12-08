@@ -1,9 +1,11 @@
 // Home: pick a building. Each one opens the "Where am I?" page for that
-// building. Buildings come from src/buildings/*/building.json.
+// building. Buildings come from src/buildings/*/building.json and from
+// buildings published by the capture app (/api/buildings).
 import './page.css'
-import { buildings, esc, lastBuilding, pageUrl } from '../buildings/registry.ts'
+import { allBuildings, esc, lastBuilding, pageUrl } from '../buildings/registry.ts'
 
 const STATUS: Record<string, string> = { draft: 'Draft', walked: 'Walked', beta: 'Beta', live: 'Live' }
+const buildings = await allBuildings()
 const last = lastBuilding()
 const list = [...buildings].sort((a, b) => Number(b.id === last) - Number(a.id === last))
 

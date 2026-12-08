@@ -10,9 +10,10 @@
 // Everything is saved on the phone as you go, so a reload doesn't lose it.
 import '../route/page.css'
 import './page.css'
-import { strToU8, unzipSync, zipSync, strFromU8 } from 'fflate'
+import { strToU8, unzipSync, unzlibSync, zipSync, strFromU8 } from 'fflate'
+import { finalize } from './finalize.ts'
 import type { GraphEdge, GraphNode, NavGraph } from '../graph/types.ts'
-import { buildings, esc } from '../buildings/registry.ts'
+import { allBuildings, esc, loadFloorFile } from '../buildings/registry.ts'
 import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
 import { StepDetector } from '../locate/tracker.ts'
 import { requestSensors, watchHeading, watchMotion } from '../locate/sensors.ts'
@@ -28,6 +29,7 @@ let S: Session | null = null
 // =====================================================================  setup
 async function showSetup() {
   const saved = await loadSession()
+  const buildings = await allBuildings()
   app.className = 'setup'
   app.innerHTML = `
 <header><h1><b>Novagator</b> · Walkthrough capture</h1></header>
@@ -95,10 +97,10 @@ async function readDraft(list: FileList | null) {
 }
 
 async function loadExisting(bid: string, fid: string) {
-  const b = buildings.find((x) => x.id === bid)!, f = b.floors.find((x) => x.id === fid)!
-  const mods = import.meta.glob<unknown>('../buildings/*/*.json', { import: 'default' })
-  const graph = (await mods[`../buildings/${bid}/${f.graph}`]()) as NavGraph
-  newSession({ id: b.id, name: b.name, campus: b.campus }, b, f.graph, structuredClone(graph), {})
+  const b = (await allBuildings()).find((x) => x.id === bid)!, f = b.floors.find((x) => x.id === fid)!
+  const graph = (await loadFloorFile(b, f, f.graph)) as NavGraph
+  const manifest = { ...b, floors: b.floors.map(({ urls: _drop, ...rest }) => rest) }
+  newSession({ id: b.id, name: b.name, campus: b.campus }, manifest, f.graph, structuredClone(graph), {})
 }
 
 function pickFloor(graphs: [string, NavGraph][], go: (file: string, g: NavGraph) => void) {
@@ -167,7 +169,9 @@ function startWalk() {
     <label class="kv">Your name or initials <input id="walker" type="text" value="${esc(s.walker)}" autocomplete="name"></label>
     <label class="kv">Step length (m) <input id="stride" type="number" step="0.01" min="0.4" max="1.1" value="${s.stride}"></label>
     <div class="col">
-      <button id="exportBtn" class="primary" type="button">Export zip for the AI</button>
+      <button id="finishBtn" class="primary" type="button">Finish &amp; publish to Novagator</button>
+      <div id="publish" hidden></div>
+      <button id="exportBtn" type="button">Export zip (to finish with an AI instead)</button>
       <button id="shareBtn" type="button" hidden>Share / save to Files…</button>
       <button id="logBtn" type="button">Everything logged (undo)</button>
       <button id="endBtn" class="danger" type="button">Finish and start a different building</button>
@@ -202,6 +206,7 @@ function startWalk() {
   $('#camSize').addEventListener('click', () => { $('#camWrap').classList.toggle('small'); $('#camWrap').classList.toggle('big') })
   $('#menuBtn').addEventListener('click', openMenu)
   $('#closeMenu').addEventListener('click', () => { $('#menu').hidden = true })
+  $('#finishBtn').addEventListener('click', showFinish)
   $('#exportBtn').addEventListener('click', () => exportZip(false))
   $('#shareBtn').addEventListener('click', () => exportZip(true))
   $('#logBtn').addEventListener('click', () => { const l = $<HTMLOListElement>('#log'); l.hidden = !l.hidden; renderLog() })
@@ -596,6 +601,44 @@ function openMenu() {
     ${tv.filter((n) => st.visited.has(n.id)).length} of ${tv.length} points checked · ${st.plaques.size} plaques · ${st.closed.size} closed connections · ${st.landmarks.size} landmarks</p>`
   $('#menu').hidden = false
   $('#exportMsg').textContent = ''
+  $('#publish').hidden = true
+}
+
+// ---------------------------------------------------------------- finish & publish
+function showFinish() {
+  const box = $('#publish')
+  const r = finalize(S!, today())
+  box.hidden = false
+  box.innerHTML = `
+  <div class="card pub">
+    <h3>Ready to publish: ${esc(r.manifest.name)}, floor ${esc(r.floorId)}</h3>
+    <ul>${r.report.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+    ${r.problems.length ? `<p class="warn">Worth a look later (saved with the floor):</p><ul class="probs">${r.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <label class="kv" id="codeRow" hidden>Publish code <input id="pubCode" type="password" autocomplete="off"></label>
+    <button id="pubGo" class="primary" type="button">Publish</button>
+    <div id="pubMsg" class="msg"></div>
+  </div>`
+  $('#pubGo').addEventListener('click', () => publish(r))
+}
+
+async function publish(r: ReturnType<typeof finalize>) {
+  const msg = $('#pubMsg'), btn = $<HTMLButtonElement>('#pubGo')
+  btn.disabled = true
+  msg.className = 'msg'
+  msg.textContent = 'Publishing…'
+  try {
+    const res = await fetch('/api/publish', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ manifest: r.manifest, floorId: r.floorId, graphFile: r.graphFile, graph: r.graph, plaquesFile: r.plaquesFile, plaques: r.plaques, code: $<HTMLInputElement>('#pubCode').value || undefined }),
+    })
+    const out = await res.json().catch(() => ({}))
+    if (res.status === 403 && out.needCode) { $('#codeRow').hidden = false; msg.textContent = 'Enter the publish code.'; return }
+    if (!res.ok) throw new Error(out.error ?? `HTTP ${res.status}`)
+    msg.className = 'msg ok'
+    msg.innerHTML = `Published. It's on the Novagator home page now. <a href="${out.url}">Open ${esc(r.manifest.name)} →</a>`
+  } catch (e) {
+    msg.textContent = `Couldn't publish (${(e as Error).message}). Your walk is still saved on the phone, so try again, or use Export zip.`
+  } finally { btn.disabled = false }
 }
 
 function renderLog() {
@@ -678,4 +721,29 @@ function toast(t: string) {
   clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { el.hidden = true }, 3200)
 }
 
-showSetup()
+// ---------------------------------------------------------------- opening a draft from a link
+// The builder's artifact links here with the draft packed into the URL:
+//   capture.html#draft=<base64url of zlib-compressed JSON {v:1, manifest, file, graph}>
+async function boot() {
+  const m = location.hash.match(/^#draft=([A-Za-z0-9_-]+)/)
+  if (m) {
+    history.replaceState(null, '', location.pathname)
+    try {
+      const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/')
+      const bytes = Uint8Array.from(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0))
+      const d = JSON.parse(strFromU8(unzlibSync(bytes))) as { v: number; manifest: { id: string; name: string; campus?: string } | null; file: string; graph: NavGraph }
+      if (!isGraph(d.graph)) throw new Error('no map in the link')
+      const saved = await loadSession()
+      if (saved?.events.length && (saved.building.id !== d.manifest?.id || saved.graphFile !== d.file)
+        && !confirm(`You have an unfinished walkthrough of ${saved.building.name} (${saved.events.length} things logged). Start the new one and delete it?`)) return showSetup()
+      const name = d.manifest?.name ?? d.graph.building ?? 'New building'
+      return newSession({ id: d.manifest?.id ?? slug(name), name, campus: d.manifest?.campus }, d.manifest, d.file, d.graph, {})
+    } catch (e) {
+      await showSetup()
+      $('#setupMsg').textContent = `That link didn't open (${(e as Error).message}). Ask Claude for the draft zip instead.`
+      return
+    }
+  }
+  showSetup()
+}
+boot()
