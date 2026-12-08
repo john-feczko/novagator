@@ -45,7 +45,10 @@ function fetchPublished(): Promise<Published[]> {
     try {
       const ctl = new AbortController()
       const t = setTimeout(() => ctl.abort(), 5000)
-      const r = await fetch('/api/buildings', { signal: ctl.signal })
+      // Right after publishing, skip the CDN cache so the new floor shows up at once.
+      let fresh = 0
+      try { fresh = Number(localStorage.getItem('novagator.published') ?? 0) } catch { /* private mode */ }
+      const r = await fetch(Date.now() - fresh < 5 * 60_000 ? `/api/buildings?t=${Date.now()}` : '/api/buildings', { signal: ctl.signal })
       clearTimeout(t)
       return r.ok ? ((await r.json()) as Published[]) : []
     } catch { return [] } // offline, or the dev server (no API)

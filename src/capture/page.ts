@@ -634,6 +634,7 @@ async function publish(r: ReturnType<typeof finalize>) {
     const out = await res.json().catch(() => ({}))
     if (res.status === 403 && out.needCode) { $('#codeRow').hidden = false; msg.textContent = 'Enter the publish code.'; return }
     if (!res.ok) throw new Error(out.error ?? `HTTP ${res.status}`)
+    try { localStorage.setItem('novagator.published', String(Date.now())) } catch { /* private mode */ }
     msg.className = 'msg ok'
     msg.innerHTML = `Published. It's on the Novagator home page now. <a href="${out.url}">Open ${esc(r.manifest.name)} →</a>`
   } catch (e) {
