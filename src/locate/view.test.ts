@@ -43,3 +43,18 @@ test('learns the head-on shape from the widest readings', () => {
   for (const a of [0.3, 0.35, 0.4, 0.6, 0.61, 0.62, 0.45, 0.5, 0.33, 0.6]) s.add(a)
   assert.ok(Math.abs(s.value - 0.61) < 0.02, String(s.value))
 })
+
+import { matchSign, signPhrases } from './plaque.ts'
+test('elevator and stair signs match their names, spelled either way', () => {
+  const signs = [
+    { node: 'E1', phrases: signPhrases('Elevator Two') },
+    { node: 'E2', phrases: signPhrases('Elevator One') },
+    { node: 'E3', phrases: signPhrases('Elevator Three') },
+    { node: 'S1', phrases: signPhrases('Stair 1') },
+  ]
+  assert.equal(matchSign('ELEVATOR TWO', signs)?.node, 'E1')
+  assert.equal(matchSign('ELEVAT0R ONE', signs)?.node, 'E2')   // OCR misread
+  assert.equal(matchSign('ELEVATOR 3', signs)?.node, 'E3')
+  assert.equal(matchSign('STAIR ONE', signs)?.node, 'S1')
+  assert.equal(matchSign('ELEVATOR', signs), null)            // which one? not sure, so no answer
+})

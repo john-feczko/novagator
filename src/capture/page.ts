@@ -19,7 +19,8 @@ import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
 import { StepDetector } from '../locate/tracker.ts'
 import { requestSensors, watchHeading, watchMotion } from '../locate/sensors.ts'
 import { createPlaqueReader, type PlaqueReader } from '../locate/ocr-browser.ts'
-import { FrameVote, HeadOnShape, plaqueView, rgbaToGray, type Gray, type PlaqueView } from '../locate/plaque.ts'
+import { FrameVote, HeadOnShape, plaqueView, rgbaToGray, signPhrases, type Gray, type PlaqueView, type Sign } from '../locate/plaque.ts'
+import { readingBearing } from '../locate/plaques.ts'
 import { clearSession, deletePhoto, getPhoto, loadSession, savePhoto, saveSession, type AddKind, type ClosedStatus, type Ev, type Facing, type Session } from './store.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -139,6 +140,8 @@ let sensorsOn = false
 
 function startWalk() {
   const s = S!
+  const north = (s.manifest as { planNorthDeg?: number | null } | null)?.planNorthDeg
+  if (typeof north === 'number') { compassOffsets.length = 0; learnCompass(north) }
   g = s.graph
   N = new Map(g.nodes.map((n) => [n.id, n]))
   adj = new Map(g.nodes.map((n) => [n.id, []]))
@@ -161,7 +164,7 @@ function startWalk() {
 </div>
 <main id="mapMain">
   <div id="stage">
-    <svg id="map"><g id="plan"></g><g id="base"></g><g id="rt"></g><g id="marks"></g><g id="taps"></g><g id="cap"></g></svg>
+    <svg id="map"><g id="plan"></g><g id="base"></g><g id="rt"></g><g id="marks"></g><g id="taps"></g><g id="cap"></g><g id="meArrow"></g><g id="doorMarks"></g></svg>
     <label id="plantog"><input type="checkbox" id="showplan" checked> floor plan</label>
     <button id="recenter" type="button">Fit</button>
     <div id="nextStep"><b>Tap ▶ Start walking</b>, then walk up to any room-number plaque. Your route through every hallway appears once I know where you are.</div>
@@ -267,7 +270,7 @@ async function startSensors() {
   const st = await requestSensors()
   if (st !== 'granted') { toast(st === 'denied' ? 'Motion access was turned down, so steps won\'t be counted. That\'s OK.' : 'This device has no motion sensors.'); return }
   sensorsOn = true
-  watchHeading((deg) => { heading = deg; info() })
+  watchHeading((deg) => { heading = deg; info(); drawArrow() })
   watchMotion((t, x, y, z) => {
     if (steps.push(t, x, y, z)) {
       if (heading !== null) { walkSin += Math.sin(heading * Math.PI / 180); walkCos += Math.cos(heading * Math.PI / 180) }
@@ -452,6 +455,8 @@ function render() {
     : '<b>✅ Every hallway is covered.</b> Menu → <b>Finish &amp; publish</b>.'
   else ns.innerHTML = `<b>Next:</b> ${esc(step!.text)}<div class="ns2">${pct}% of hallways walked · about ${Math.round((plan.length * 3.281) / 10) * 10} ft to go${plan.unreachable ? ` · ${plan.unreachable} behind locked doors` : ''}</div>`
 
+  lastHere = st.here
+  drawArrow()
   if (st.here) {
     const h = N.get(st.here)!
     svgEl('circle', { class: 'youring', cx: sx(h), cy: sy(h), r: 1.4, fill: 'rgba(37,99,235,.15)', stroke: 'none' }, cap)
@@ -622,22 +627,30 @@ function grabBand(v: HTMLVideoElement): Gray | null {
   return rgbaToGray(frameCtx.getImageData(0, 0, w, h).data, w, h)
 }
 
+/** Word signs on this map: elevators and stairs, by their names. */
+const signList = (): Sign[] => g.nodes.filter((n) => (n.type === 'elevator' || n.type === 'stairs') && (n.name || n.room))
+  .map((n) => ({ node: n.id, phrases: signPhrases(n.name ?? n.room!) }))
+const signVote = new FrameVote(2, 3)
+let frameNo = 0
+
 async function startScanning() {
   if (!scanOn || scanning || !stream) return
   scanning = true
   try {
     scanState('Loading the text reader…')
-    readerP ??= createPlaqueReader(roomNumbers(), (p, status) => { if (/load|init/i.test(status)) scanState(`Loading the text reader… ${Math.round(p * 100)}%`) })
+    readerP ??= createPlaqueReader(roomNumbers(), (p, status) => { if (/load|init/i.test(status)) scanState(`Loading the text reader… ${Math.round(p * 100)}%`) }, signList())
     reader = await readerP
     scanState('Looking for room numbers…')
     const v = $<HTMLVideoElement>('#video')
     while (scanOn && stream) {
       await pause(150) // always hand the browser a moment, so taps stay responsive
+      if (doorChoiceOpen) continue // waiting for "which door?"
       const frame = grabBand(v)
       if (!frame) continue
       let res = await reader.read(frame)
+      let inv = false
       // Plaques come dark-on-light or light-on-dark depending on the building.
-      if (!res.line) res = await reader.read({ ...frame, d: frame.d.map((v) => 255 - v) })
+      if (!res.line) { res = await reader.read({ ...frame, d: frame.d.map((x) => 255 - x) }); inv = !!res.line }
       if (!scanOn) break
       // Is the number seen straight on (you're at that door) or at a slant (down the hall)?
       const view = res.room && res.line ? plaqueView(res.line, shape.value) : null
@@ -650,7 +663,23 @@ async function startScanning() {
       if (agreed) {
         const views = recentViews.filter((r) => r.room === agreed && r.view).map((r) => r.view!)
         vote.reset(); recentViews.length = 0
-        await onPlaqueSeen(agreed, views)
+        const node = g.nodes.find((n) => n.room === agreed && (n.type === 'room' || n.type === 'restroom'))
+        if (node) await onTargetSeen(node, agreed, views)
+        continue
+      }
+      // No room number: every other frame, look for word signs ("ELEVATOR TWO").
+      if (!res.room && (frameNo++ % 2 === 0)) {
+        const f2 = inv ? { ...frame, d: frame.d.map((x) => 255 - x) } : frame
+        let sr = await reader.readSign(f2)
+        if (!sr.line && !inv) sr = await reader.readSign({ ...frame, d: frame.d.map((x) => 255 - x) })
+        const sv = sr.node && sr.line ? plaqueView(sr.line, shape.value) : null
+        const sAgreed = signVote.push(sr.node)
+        if (sr.node) scanState(`Reading ${label(N.get(sr.node)!)}…`)
+        if (sAgreed) {
+          signVote.reset()
+          const n = N.get(sAgreed)!
+          await onTargetSeen(n, n.room ?? n.name ?? n.id, sv ? [{ ...sv, headOn: true }] : []) // sign words are wide; trust the read as "at it"
+        }
       }
     }
   } catch (e) {
@@ -658,47 +687,147 @@ async function startScanning() {
   } finally { scanning = false }
 }
 
-async function onPlaqueSeen(room: string, views: PlaqueView[]) {
+/** Doors of a place that open onto a hallway, with that hallway point and the way a plaque there faces. */
+function hallDoors(n: GraphNode): { door: GraphNode; hall: GraphNode; faces: Facing }[] {
+  const out: { door: GraphNode; hall: GraphNode; faces: Facing }[] = []
+  for (const e of adj.get(n.id) ?? []) {
+    const d = N.get(e.a === n.id ? e.b : e.a)!
+    if (d.type !== 'door') continue
+    for (const e2 of adj.get(d.id) ?? []) {
+      const c = N.get(e2.a === d.id ? e2.b : e2.a)!
+      if (e2.kind !== 'doorway' || c.type !== 'corridor') continue
+      const dx = c.x - d.x, dy = c.y - d.y
+      out.push({ door: d, hall: c, faces: Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : dy > 0 ? 'N' : 'S' })
+      break
+    }
+  }
+  return out
+}
+
+/** A plaque or sign was read. Head-on: you're at it (check in, count the
+ *  hallway walked, re-plan). At a slant: log it, don't move you. */
+async function onTargetSeen(target: GraphNode, room: string, views: PlaqueView[]) {
   const now = Date.now()
-  // Head-on in any agreeing frame = you're at that door. Otherwise it was read
-  // from down the hall: log the plaque, but don't move you there.
   const near = !views.length || views.some((v) => v.headOn)
   const angle = views.length ? Math.round(views.reduce((a, v) => a + v.angleDeg, 0) / views.length) : undefined
   const prev = lastSeen.get(room)
   if (prev && prev.t > now - 30_000 && (prev.near || !near)) return // already logged; only a closer look upgrades it
   lastSeen.set(room, { t: now, near })
-  const roomNode = g.nodes.find((n) => n.room === room && (n.type === 'room' || n.type === 'restroom'))
-  if (!roomNode) return
-  const guess = guessPlaque(roomNode)
-  const banner = $('#seenBanner')
-  const showBanner = (html: string, far: boolean) => {
-    banner.innerHTML = html; banner.classList.toggle('far', far); banner.hidden = false
-    clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => { banner.hidden = true; render() }, 4000)
-  }
+  const doors = hallDoors(target)
+  const st = status()
   if (!near) {
-    const already = status().plaques.has(room)
-    if (!already) add({ type: 'plaque', node: roomNode.id, room, door: guess.door, faces: guess.faces, heading: round1(heading), auto: true, view: 'angled', angleDeg: angle })
-    showBanner(`👀 <b>${esc(label(roomNode))}</b> seen down the hall${angle ? ` (~${angle}° off)` : ''}. Face it up close to check in there.`, true)
+    const g0 = doors[0]
+    if (!st.plaques.has(room)) add({ type: 'plaque', node: target.id, room, door: g0?.door.id ?? null, faces: g0?.faces ?? 'S', heading: round1(heading), auto: true, view: 'angled', angleDeg: angle })
+    showBanner(`👀 <b>${esc(label(target))}</b> seen down the hall${angle ? ` (~${angle}° off)` : ''}. Face it up close to check in there.`, true)
     return
   }
-  const door = guess.door ? N.get(guess.door)! : null
-  const hall = door ? (adj.get(door.id) ?? []).map((e) => N.get(e.a === door.id ? e.b : e.a)!).find((o) => o.type === 'corridor') ?? null : null
-  const at = hall ?? door ?? roomNode
-  const st = status()
-  // The hallway walked since the last plaque, if the step count makes the shortest way plausible.
+  // Which door? Easy if there's one. Otherwise: the one nearest to where you
+  // just were; or, at the very start, ask.
+  let pick: (typeof doors)[number] | null = doors[0] ?? null
+  if (doors.length > 1) {
+    if (st.here) {
+      pick = doors.map((d) => ({ d, len: shortest(g, st.here!, d.hall.id)?.length ?? Infinity })).sort((a, b) => a.len - b.len)[0].d
+    } else {
+      pick = await askDoor(target, doors)
+      if (!pick) { lastSeen.delete(room); return }
+    }
+  }
+  const at = pick?.hall ?? pick?.door ?? target
   if (st.here && st.here !== at.id) {
     const p = shortest(g, st.here, at.id)
     const taken = sensorsOn ? steps.steps - lastCheckinSteps : null
     if (p && (taken === null ? p.length < 80 : p.length < taken * S!.stride * 1.7 + 6)) add({ type: 'walked', from: st.here, to: at.id, nodes: p.nodes })
   }
+  // You're facing the plaque: that tells the compass which way the map's "up" is.
+  if (pick && heading !== null) learnCompass(wrap360(heading - readingBearing(pick.faces)))
   const photo = await snap()
-  add({ type: 'plaque', node: roomNode.id, room, door: guess.door, faces: guess.faces, heading: round1(heading), auto: true, view: 'head-on', angleDeg: angle, photo: photo ?? undefined })
+  add({ type: 'plaque', node: target.id, room, door: pick?.door.id ?? null, faces: pick?.faces ?? 'S', heading: round1(heading), auto: true, view: 'head-on', angleDeg: angle, photo: photo ?? undefined })
   checkin(at, true)
   navigator.vibrate?.(60)
   if (!fm.userMoved) fm.centerOn(at)
-  showBanner(`📍 You're at <b>${esc(label(roomNode))}</b>. Plaque logged.`, false)
+  showBanner(`📍 You're at <b>${esc(label(target))}</b>${doors.length > 1 ? ` (${doorName(doors, pick!)})` : ''}. Logged.`, false)
+}
+
+function showBanner(html: string, far: boolean) {
+  const banner = $('#seenBanner')
+  banner.innerHTML = html; banner.classList.toggle('far', far); banner.hidden = false
+  clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => { banner.hidden = true; render() }, 4000)
 }
 let bannerTimer = 0
+
+const doorName = (doors: { door: GraphNode }[], d: { door: GraphNode; faces: Facing }) => `door ${String.fromCharCode(65 + doors.findIndex((x) => x.door.id === d.door.id))}, ${doorHint(d.door)}`
+/** Something to tell two doors of one room apart: the nearest other room's door. */
+function doorHint(door: GraphNode): string {
+  const mine = new Set((adj.get(door.id) ?? []).map((e) => (e.a === door.id ? e.b : e.a)))
+  let best: { room: string; d: number } | null = null
+  for (const n of g.nodes) {
+    if (n.type !== 'door' || n.id === door.id) continue
+    const rooms = (adj.get(n.id) ?? []).map((e) => N.get(e.a === n.id ? e.b : e.a)!).filter((r) => (r.type === 'room' || r.type === 'restroom') && r.room && !mine.has(r.id))
+    if (!rooms.length) continue
+    const dd = Math.hypot(n.x - door.x, n.y - door.y)
+    if (dd < 12 && (!best || dd < best.d)) best = { room: rooms[0].room!, d: dd }
+  }
+  return best ? `next to Room ${best.room}` : 'on its own stretch of hallway'
+}
+
+/** The first plaque is a room with several doors: show them on the map and ask which one. */
+let doorChoiceOpen = false
+function askDoor(target: GraphNode, doors: { door: GraphNode; hall: GraphNode; faces: Facing }[]): Promise<{ door: GraphNode; hall: GraphNode; faces: Facing } | null> {
+  doorChoiceOpen = true
+  navigator.vibrate?.([40, 60, 40])
+  const marks = $<SVGGElement>('#doorMarks')
+  marks.innerHTML = ''
+  doors.forEach((d, i) => {
+    const c = svgEl('g', { class: 'doorMark' }, marks)
+    svgEl('circle', { cx: sx(d.door), cy: sy(d.door), r: 1.3, fill: '#ea580c', stroke: '#fff', 'stroke-width': 0.25 }, c)
+    svgEl('text', { x: sx(d.door), y: sy(d.door) + 0.45, 'font-size': 1.3, 'text-anchor': 'middle', fill: '#fff', 'font-weight': 700 }, c).textContent = String.fromCharCode(65 + i)
+  })
+  fm.fitPoints([...doors.map((d) => d.door), target], 6)
+  const sheet = $<HTMLDivElement>('#sheet')
+  sheet.hidden = false
+  sheet.innerHTML = `
+  <div class="sheetHead"><div><div class="sheetTitle">${esc(label(target))} has ${doors.length} doors</div>
+    <div class="sheetSub">Which one are you standing at? They're lettered in orange on the map.</div></div></div>
+  <div class="col">${doors.map((d, i) => `<button type="button" class="${i === 0 ? '' : ''}" data-i="${i}"><b>${String.fromCharCode(65 + i)}</b> · ${esc(doorHint(d.door))}</button>`).join('')}
+  <button type="button" data-i="-1">Not sure, skip this one</button></div>`
+  return new Promise((res) => {
+    sheet.querySelectorAll<HTMLButtonElement>('button[data-i]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.i)
+      marks.innerHTML = ''
+      sheet.hidden = true
+      doorChoiceOpen = false
+      res(i >= 0 ? doors[i] : null)
+    }))
+  })
+}
+
+// ---------------------------------------------------------------- which way you're facing
+// The compass reads magnetic north; the map has its own "up". Each head-on
+// plaque read says which way you're facing on the map, which pins down the
+// difference. Until then (or without a compass) no arrow is drawn.
+const compassOffsets: number[] = []
+let compassOffset: number | null = null
+function learnCompass(off: number) {
+  compassOffsets.push(off); if (compassOffsets.length > 6) compassOffsets.shift()
+  const sx2 = compassOffsets.reduce((a, o) => a + Math.sin((o * Math.PI) / 180), 0), cx2 = compassOffsets.reduce((a, o) => a + Math.cos((o * Math.PI) / 180), 0)
+  compassOffset = wrap360((Math.atan2(sx2, cx2) * 180) / Math.PI)
+}
+const wrap360 = (v: number) => ((v % 360) + 360) % 360
+let arrowQueued = false
+function drawArrow() {
+  if (arrowQueued) return
+  arrowQueued = true
+  requestAnimationFrame(() => {
+    arrowQueued = false
+    const el = document.querySelector<SVGGElement>('#meArrow')
+    if (!el) return
+    const here = lastHere ? N.get(lastHere) : null
+    if (!here || heading === null || compassOffset === null) { el.innerHTML = ''; return }
+    const b = wrap360(heading - compassOffset)
+    el.innerHTML = `<g transform="translate(${sx(here)} ${sy(here)}) rotate(${b.toFixed(1)})"><path d="M0,0 L-1.5,-3.6 A3.9,3.9 0 0 1 1.5,-3.6 Z" fill="rgba(37,99,235,.35)"/><path d="M0,-1.6 L-.55,-.55 L.55,-.55 Z" fill="#fff"/></g>`
+  })
+}
+let lastHere: string | null = null
 const round1 = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10)
 
 function textForm(title: string, placeholder: string, withPhoto: boolean, save: (text: string, photo?: string) => void) {

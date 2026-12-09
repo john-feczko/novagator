@@ -184,7 +184,8 @@ export function finalize(s: Session, today: string): Finalized {
   // ---- plaques
   const plaques: PlaqueInfo[] = []
   for (const [room, e] of plaqueEvs) {
-    const roomNode = [...N.values()].find((n) => n.room === room && !removed.has(n.id))
+    const roomNode = live(e.node) ?? [...N.values()].find((n) => n.room === room && !removed.has(n.id))
+    if (roomNode && roomNode.type !== 'room' && roomNode.type !== 'restroom') continue // elevator/stair signs: position fixes only
     let door = live(e.door)
     if (!door || door.type !== 'door') {
       const doors = roomNode ? neighbors(roomNode.id).map(({ o }) => o).filter((o) => o.type === 'door') : []

@@ -125,3 +125,5 @@ summary { cursor: pointer; color: var(--blue); }
 #nextStep .ns2 { font-size: 12px; color: var(--muted); margin-top: 2px; }
 #lockBtn { position: absolute; right: 12px; bottom: 56px; background: #dc2626; color: #fff; border: 0; border-radius: 14px; padding: 13px 18px; font: inherit; font-size: 16px; font-weight: 650; box-shadow: 0 4px 14px rgba(220,38,38,.35); }
 #seenBanner { top: auto; bottom: 120px; }
+.doorMark circle { animation: dm 1s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+@keyframes dm { from { transform: scale(.85) } to { transform: scale(1.15) } }

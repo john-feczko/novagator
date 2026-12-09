@@ -88,14 +88,14 @@ export function components(bin: Uint8Array, w: number, h: number): Blob[] {
 }
 
 /** Find candidate text lines, best (most room-number-like) first. */
-export function findTextLines(g: Gray, opts: { maxLines?: number } = {}): TextLine[] {
+export function findTextLines(g: Gray, opts: { maxLines?: number; minGlyphs?: number; maxGlyphs?: number; maxGlyphAspect?: number } = {}): TextLine[] {
   const bin = adaptiveThreshold(g)
   const H = Math.min(g.w, g.h)
   // Glyph-sized blobs: room digits are at least ~3% of the frame tall.
   const glyphs = components(bin, g.w, g.h).filter((b) => {
     const bh = b.y1 - b.y0, bw = b.x1 - b.x0
     if (bh < H * 0.03 || bh > H * 0.5) return false
-    if (bw > bh * 1.3 || bw < bh * 0.08) return false     // "1" is thin, nothing is much wider than tall
+    if (bw > bh * (opts.maxGlyphAspect ?? 1.3) || bw < bh * 0.08) return false     // "1" is thin, nothing is much wider than tall (letters like W and M are, for word signs)
     const fill = b.area / (bw * bh)
     const bar = bw < bh * 0.3                              // "1" and "I" are solid bars in this typeface
     if (fill < 0.12 || (fill > 0.9 && !bar)) return false // strokes, not solid blocks or speckle
@@ -124,7 +124,7 @@ export function findTextLines(g: Gray, opts: { maxLines?: number } = {}): TextLi
       if (gap < -h0 * 0.15 || gap > h0 * 0.9) continue
       line.push(c); used[j] = 1; last = c
     }
-    if (line.length < 2 || line.length > 6) continue
+    if (line.length < (opts.minGlyphs ?? 2) || line.length > (opts.maxGlyphs ?? 6)) continue
     const box: Box = {
       x0: Math.min(...line.map((b) => b.x0)), y0: Math.min(...line.map((b) => b.y0)),
       x1: Math.max(...line.map((b) => b.x1)), y1: Math.max(...line.map((b) => b.y1)),
@@ -370,4 +370,53 @@ export class HeadOnShape {
     const s = [...this.seen].sort((a, b) => a - b)
     return s[Math.floor(s.length * 0.85)]
   }
+}
+
+// ---------------------------------------------------------------- word signs
+
+/** A sign that's words, not a room number: "ELEVATOR TWO", "STAIR 1". */
+export interface Sign { node: string; phrases: string[] }
+
+const NUM_WORDS = ['ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN']
+
+/** Ways a sign for this name might be written, cleaned for matching:
+ *  "Elevator Two" -> ELEVATORTWO, ELEVATOR2; "Stair 1" -> STAIR1, STAIRONE, STAIRS1, STAIRWAY1… */
+export function signPhrases(name: string): string[] {
+  const words = name.toUpperCase().replace(/[^0-9A-Z ]/g, ' ').split(/\s+/).filter(Boolean)
+  const variants = new Set<string>()
+  const swapNum = (w: string) => /^\d+$/.test(w) && +w <= 10 ? NUM_WORDS[+w] : NUM_WORDS.includes(w) ? String(NUM_WORDS.indexOf(w)) : w
+  const kinds = (w: string) => /^STAIR/.test(w) ? ['STAIR', 'STAIRS', 'STAIRWAY', 'STAIRWELL'] : /^ELEV/.test(w) ? ['ELEVATOR'] : [w]
+  const expand = (ws: string[]): string[][] => ws.length ? kinds(ws[0]).flatMap((k) => expand(ws.slice(1)).map((rest) => [k, ...rest])) : [[]]
+  for (const ws of expand(words)) {
+    variants.add(ws.join(''))
+    variants.add(ws.map(swapNum).join(''))
+  }
+  return [...variants].filter((v) => v.length >= 4)
+}
+
+/** Best sign for an OCR reading: a phrase close enough (edit distance as a
+ *  share of its length), and clearly better than any other sign's best. */
+export function matchSign(raw: string, signs: readonly Sign[], maxCost = 0.28, minMargin = 0.1): { node: string; cost: number } | null {
+  const t = cleanReading(raw)
+  if (t.length < 4) return null
+  const best = signs.map((s) => ({ node: s.node, cost: Math.min(...s.phrases.map((p) => ocrDistance(t, p) / p.length)) })).sort((a, b) => a.cost - b.cost)
+  if (!best.length || best[0].cost > maxCost) return null
+  if (best[1] && best[1].cost - best[0].cost < minMargin) return null
+  return best[0]
+}
+
+export interface SignRead { node: string | null; line: TextLine | null; readings: string[] }
+
+/** Read a word sign in one frame: the longest text lines, top to bottom, read
+ *  together and on their own (the number is sometimes on its own line). */
+export async function readSign(g: Gray, signs: readonly Sign[], read: LineReader): Promise<SignRead> {
+  const lines = findTextLines(g, { maxLines: 3, minGlyphs: 3, maxGlyphs: 16, maxGlyphAspect: 1.8 })
+  if (!lines.length) return { node: null, line: null, readings: [] }
+  // Reading order: top to bottom, then left to right on the same line.
+  const ordered = [...lines].sort((a, b) => (Math.abs(a.y0 - b.y0) < (a.y1 - a.y0) * 0.6 ? a.x0 - b.x0 : a.y0 - b.y0))
+  const texts: string[] = []
+  for (const L of ordered) texts.push(cleanReading(await read(cropLine(g, L, 48, 0.5))))
+  const tries = [texts.join(''), ...texts, ...texts.slice(1).map((t, i) => texts[i] + t)]
+  const hits = tries.map((t) => matchSign(t, signs)).filter((m): m is { node: string; cost: number } => !!m).sort((a, b) => a.cost - b.cost)
+  return { node: hits[0]?.node ?? null, line: lines[0], readings: texts }
 }
