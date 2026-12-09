@@ -12,6 +12,7 @@ import '../route/page.css'
 import './page.css'
 import { strToU8, unzipSync, unzlibSync, zipSync, strFromU8 } from 'fflate'
 import { finalize, shortest } from './finalize.ts'
+import { nextStep, planCoverage, type Plan } from './coverage.ts'
 import type { GraphEdge, GraphNode, NavGraph } from '../graph/types.ts'
 import { allBuildings, esc, loadFloorFile } from '../buildings/registry.ts'
 import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
@@ -163,7 +164,8 @@ function startWalk() {
     <svg id="map"><g id="plan"></g><g id="base"></g><g id="rt"></g><g id="marks"></g><g id="taps"></g><g id="cap"></g></svg>
     <label id="plantog"><input type="checkbox" id="showplan" checked> floor plan</label>
     <button id="recenter" type="button">Fit</button>
-    <div id="hint">Point the camera at room numbers as you walk. Tap the map for anything else.</div>
+    <div id="nextStep"><b>Tap ▶ Start walking</b>, then walk up to any room-number plaque. Your route through every hallway appears once I know where you are.</div>
+    <button id="lockBtn" type="button" hidden>🔒 Locked</button>
     <div id="legend"><span><i class="lg-walk"></i>walked</span><span><i class="lg-chk"></i>checked</span><span><i class="lg-plq">✓</i>plaque</span><span><i class="lg-you"></i>you</span><span><i class="lg-cls"></i>closed</span><span>★ landmark</span></div>
     <div id="seenBanner" hidden></div>
   </div>
@@ -195,6 +197,7 @@ function startWalk() {
   fm = createFloorMap(svg, g, { floor: s.floor, devPlan: devPlanFor(s), planToggle: $<HTMLElement>('#plantog'), planCheckbox: $<HTMLInputElement>('#showplan') })
   requestAnimationFrame(() => fm.fitAll())
   $('#recenter').addEventListener('click', () => fm.fitAll())
+  $('#lockBtn').addEventListener('click', lockedAhead)
 
   // A tap (not a drag) picks the nearest point, or an empty spot.
   let down: { x: number; y: number; n: number } | null = null
@@ -356,6 +359,30 @@ function status() {
   return { visited, missing, closed, plaques, plaqueNodes, landmarks, here, walked, lastAuto }
 }
 const ekey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`)
+let plan: Plan | null = null
+/** Hallway edges already walked (from the stretches between plaque fixes). */
+function walkedEdges(st: ReturnType<typeof status>) {
+  const out = new Set<string>()
+  for (const p of st.walked) for (let i = 1; i < p.length; i++) out.add(ekey(p[i - 1], p[i]))
+  return out
+}
+
+/** "Locked" button: the way ahead is blocked. Work out how far along the
+ *  planned route you got (from steps since the last fix), mark the hallway
+ *  there as locked, count what you walked to get there, and re-plan. */
+function lockedAhead() {
+  const st = status()
+  if (!plan || plan.path.length < 2 || !st.here) return
+  const P = plan.path.map((id) => N.get(id)!)
+  const meters = sensorsOn ? (steps.steps - lastCheckinSteps) * S!.stride : 0
+  let k = 0, acc = 0
+  while (k < P.length - 2 && acc + Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) < meters) { acc += Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y); k++ }
+  const a = P[k], b = P[k + 1]
+  if (k > 0) add({ type: 'walked', from: P[0].id, to: a.id, nodes: plan.path.slice(0, k + 1) })
+  add({ type: 'closed', a: a.id, b: b.id, status: 'locked', note: 'Locked button during the walk' })
+  if (k > 0) checkin(a, true)
+  toast(`Locked door marked${k > 0 ? ` about ${Math.round(acc * 3.281)} ft along` : ' just ahead'}. New route ready. (Undo it in Menu → Everything logged.)`)
+}
 const toVisit = () => g.nodes.filter((n) => n.type !== 'room' && n.type !== 'space')
 
 // ---------------------------------------------------------------- drawing
@@ -399,6 +426,32 @@ function render() {
     svgEl('circle', { cx: e.x, cy: -e.y, r: 0.55, fill: '#ea580c' }, cap)
     svgEl('text', { x: e.x, y: -e.y - 0.8, 'font-size': 0.8, 'text-anchor': 'middle', fill: '#9a3412' }, cap).textContent = e.label || e.kind
   }
+  // The planned route: everything left to walk, the next stretch drawn solid.
+  plan = st.here ? planCoverage(g, st.here, walkedEdges(st), new Set(st.closed.keys())) : null
+  const step = plan ? nextStep(g, plan.path) : null
+  if (plan && plan.path.length > 1) {
+    const pts = plan.path.map((id) => N.get(id)!)
+    svgEl('polyline', { points: pts.map((n) => `${sx(n)},${sy(n)}`).join(' '), fill: 'none', stroke: '#2563eb', 'stroke-width': 0.3, 'stroke-dasharray': '.7 .5', 'stroke-linejoin': 'round', opacity: 0.6 }, cap)
+    if (step) {
+      const k = plan.path.indexOf(step.to)
+      const leg = pts.slice(0, k + 1)
+      svgEl('polyline', { points: leg.map((n) => `${sx(n)},${sy(n)}`).join(' '), fill: 'none', stroke: '#2563eb', 'stroke-width': 0.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, cap)
+      const e = N.get(step.to)!
+      svgEl('circle', { cx: sx(e), cy: sy(e), r: 0.55, fill: '#fff', stroke: '#2563eb', 'stroke-width': 0.25 }, cap)
+    }
+  }
+  const halls = g.edges.filter((e) => e.kind === 'corridor')
+  const doneSet = walkedEdges(st)
+  const covered = halls.filter((e) => doneSet.has(ekey(e.a, e.b))).length
+  const pct = halls.length ? Math.round((100 * covered) / halls.length) : 0
+  const ns = $('#nextStep')
+  $('#lockBtn').hidden = !plan || plan.path.length < 2
+  if (!st.here) { /* keep the start message */ }
+  else if (!plan || plan.path.length < 2) ns.innerHTML = plan?.unreachable
+    ? `<b>Done with everything you can reach.</b> ${plan.unreachable} hallway stretch${plan.unreachable === 1 ? ' is' : 'es are'} behind locked doors. Menu → <b>Finish &amp; publish</b>.`
+    : '<b>✅ Every hallway is covered.</b> Menu → <b>Finish &amp; publish</b>.'
+  else ns.innerHTML = `<b>Next:</b> ${esc(step!.text)}<div class="ns2">${pct}% of hallways walked · about ${Math.round((plan.length * 3.281) / 10) * 10} ft to go${plan.unreachable ? ` · ${plan.unreachable} behind locked doors` : ''}</div>`
+
   if (st.here) {
     const h = N.get(st.here)!
     svgEl('circle', { class: 'youring', cx: sx(h), cy: sy(h), r: 1.4, fill: 'rgba(37,99,235,.15)', stroke: 'none' }, cap)

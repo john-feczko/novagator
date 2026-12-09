@@ -148,7 +148,7 @@ Room-number plaques the app can read with the camera to find where someone is st
 9. **Also deliver** `<id>-draft.zip` (`building.json` with `"status": "draft"`, each `floor<F>.graph.json`, and `DRAFT_NOTES.md`: scale and origin used, what you're unsure about, a short "please check these on the walk" list) as a backup, and show the overlay picture(s) in the chat.
 10. **Tell the person what's next**, in a few short lines:
     - On the iPhone, open the walkthrough page (or tap **Copy link** on a computer and send it to the phone) and tap **Start walkthrough**. If the button doesn't open, they can open https://novagator.vercel.app/capture.html and load the draft zip instead.
-    - Tap **Start walking** and walk the halls with the camera pointed at the room-number plaques: each one logs itself and shows where they are, and the map fills in as they go. Tap the map for locked doors, landmarks and anything missing. Orange points are your guesses.
+    - Tap **Start walking** and walk up to any room-number plaque: the app finds them and plans a route through every hallway. Follow it with the camera on the plaques (each logs itself, the map fills in), and tap **🔒 Locked** at a locked door to re-plan. Tapping the map is optional, for landmarks or things the draft missed.
     - Menu → **Finish & publish to Novagator**. The floor shows up on the site's home page right away.
 
 ---
@@ -590,8 +590,8 @@ text {{ fill:#374151; text-anchor:middle; font-family:system-ui,sans-serif; }}
 {"".join(cards)}
 <section class="card how"><h2>How to finish it</h2><ol>
 <li>Open this page on your iPhone (or copy the link and send it to yourself) and tap <b>Start walkthrough</b>.</li>
-<li>Tap <b>Start walking</b> and walk the halls with the camera pointed at the room-number plaques. Each plaque you pass logs itself and shows where you are; the map fills in green as you go.</li>
-<li>Tap the map for anything a camera can't see: locked doors, landmarks, things the map is missing. Orange = a guess to check.</li>
+<li>Tap <b>Start walking</b> and walk up to any room-number plaque. The app finds you and plans a route through every hallway.</li>
+<li>Follow the blue route with the camera pointed at the plaques. Each one logs itself and the map fills in green. Hit a locked door? Tap <b>🔒 Locked</b> and the route re-plans.</li>
 <li>Menu → <b>Finish &amp; publish to Novagator</b>. The floor appears on novagator.vercel.app.</li>
 </ol><p class="legend">Map: grey = hallways, blue = rooms, teal = restrooms, purple = stairs, green dots = doors, orange = guesses.</p></section>
 </main>

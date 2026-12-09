@@ -105,8 +105,8 @@ text {{ fill:#374151; text-anchor:middle; font-family:system-ui,sans-serif; }}
 {"".join(cards)}
 <section class="card how"><h2>How to finish it</h2><ol>
 <li>Open this page on your iPhone (or copy the link and send it to yourself) and tap <b>Start walkthrough</b>.</li>
-<li>Tap <b>Start walking</b> and walk the halls with the camera pointed at the room-number plaques. Each plaque you pass logs itself and shows where you are; the map fills in green as you go.</li>
-<li>Tap the map for anything a camera can't see: locked doors, landmarks, things the map is missing. Orange = a guess to check.</li>
+<li>Tap <b>Start walking</b> and walk up to any room-number plaque. The app finds you and plans a route through every hallway.</li>
+<li>Follow the blue route with the camera pointed at the plaques. Each one logs itself and the map fills in green. Hit a locked door? Tap <b>🔒 Locked</b> and the route re-plans.</li>
 <li>Menu → <b>Finish &amp; publish to Novagator</b>. The floor appears on novagator.vercel.app.</li>
 </ol><p class="legend">Map: grey = hallways, blue = rooms, teal = restrooms, purple = stairs, green dots = doors, orange = guesses.</p></section>
 </main>

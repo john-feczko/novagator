@@ -164,7 +164,7 @@ Room-number plaques the app can read with the camera to find where someone is st
 9. **Also deliver** `<id>-draft.zip` (`building.json` with `"status": "draft"`, each `floor<F>.graph.json`, and `DRAFT_NOTES.md`: scale and origin used, what you're unsure about, a short "please check these on the walk" list) as a backup, and show the overlay picture(s) in the chat.
 10. **Tell the person what's next**, in a few short lines:
     - On the iPhone, open the walkthrough page (or tap **Copy link** on a computer and send it to the phone) and tap **Start walkthrough**. If the button doesn't open, they can open https://novagator.vercel.app/capture.html and load the draft zip instead.
-    - Tap **Start walking** and walk the halls with the camera pointed at the room-number plaques: each one logs itself and shows where they are, and the map fills in as they go. Tap the map for locked doors, landmarks and anything missing. Orange points are your guesses.
+    - Tap **Start walking** and walk up to any room-number plaque: the app finds them and plans a route through every hallway. Follow it with the camera on the plaques (each logs itself, the map fills in), and tap **🔒 Locked** at a locked door to re-plan. Tapping the map is optional, for landmarks or things the draft missed.
     - Menu → **Finish & publish to Novagator**. The floor shows up on the site's home page right away.
 
 ---
