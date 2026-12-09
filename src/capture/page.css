@@ -25,11 +25,13 @@ summary { cursor: pointer; color: var(--blue); }
 #progress { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; opacity: .85; }
 #progress b { color: #93b4ff; }
 #camWrap { position: relative; background: #000; overflow: hidden; transition: height .2s; }
-#camWrap.small { height: 22dvh; }
+#camWrap.small { height: 30dvh; }
 #camWrap.big { height: 50dvh; }
 #camWrap.flash::after { content: ''; position: absolute; inset: 0; background: #fff; opacity: .7; }
 #video { width: 100%; height: 100%; object-fit: cover; display: block; }
-#camOff { position: absolute; inset: 0; display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 10px; }
+#camOff { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; align-items: center; justify-content: center; padding: 14px; text-align: center; }
+#camOff .go { background: var(--blue); color: #fff; font-weight: 650; font-size: 18px; padding: 13px 26px; }
+.camSub { color: #cbd5e1; font-size: 13px; max-width: 320px; }
 #camWrap.live #camOff { inset: auto 0 0 0; justify-content: flex-start; padding: 6px; }
 #camOff button { font: inherit; font-size: 14px; padding: 9px 14px; border-radius: 10px; border: 0; background: rgba(255,255,255,.9); }
 #camSize { position: absolute; right: 8px; top: 8px; width: 34px; height: 34px; border-radius: 9px; border: 0; background: rgba(0,0,0,.45); color: #fff; font-size: 17px; }
@@ -93,3 +95,26 @@ summary { cursor: pointer; color: var(--blue); }
 .msg.ok { color: var(--green); }
 .msg a { color: var(--blue); font-weight: 600; }
 [hidden] { display: none !important; }
+
+/* automatic plaque scanning */
+#scanBand { position: absolute; left: 8%; right: 8%; top: 28%; bottom: 28%; border: 2px dashed rgba(255,255,255,.55); border-radius: 12px; pointer-events: none; transition: border-color .15s; }
+#scanBand.hit { border: 3px solid #22c55e; }
+#scanState { position: absolute; left: 8px; bottom: 8px; right: 120px; font-size: 13px; color: #fff; background: rgba(0,0,0,.5); padding: 4px 9px; border-radius: 8px; width: max-content; max-width: calc(100% - 130px); }
+#scanToggle { position: absolute; right: 8px; bottom: 8px; font: inherit; font-size: 12px; border: 0; border-radius: 8px; padding: 5px 9px; background: rgba(0,0,0,.5); color: #fff; }
+#seenBanner { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); background: #16a34a; color: #fff; padding: 9px 14px; border-radius: 12px; font-size: 15px; box-shadow: 0 6px 18px rgba(0,0,0,.2); width: max-content; max-width: 92%; text-align: center; z-index: 5; animation: drop .25s ease-out; }
+@keyframes drop { from { transform: translate(-50%, -12px); opacity: 0 } }
+#legend { position: absolute; left: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; color: #4b5563; background: rgba(255,255,255,.85); padding: 5px 8px; border-radius: 9px; max-width: calc(100% - 20px); pointer-events: none; }
+#legend span { display: inline-flex; align-items: center; gap: 4px; }
+#legend i { display: inline-block; width: 12px; height: 12px; font-style: normal; font-size: 11px; line-height: 12px; text-align: center; }
+.lg-walk { background: rgba(22,163,74,.35); border-radius: 6px; height: 7px !important; width: 16px !important; }
+.lg-chk { background: #16a34a; border-radius: 50%; width: 8px !important; height: 8px !important; }
+.lg-plq { color: #16a34a; font-weight: 700; border: 2px solid #16a34a; border-radius: 50%; width: 10px !important; height: 10px !important; line-height: 9px !important; font-size: 8px !important; }
+.lg-you { background: #2563eb; border: 2px solid #fff; box-shadow: 0 0 0 3px rgba(37,99,235,.25); border-radius: 50%; width: 8px !important; height: 8px !important; }
+.lg-cls { border-top: 2px dashed #dc2626; height: 0 !important; width: 16px !important; }
+#hint { top: 12px; }
+#progress .bar { flex-basis: 100%; height: 5px; background: rgba(255,255,255,.15); border-radius: 3px; overflow: hidden; margin: 2px 0 3px; }
+#progress .bar i { display: block; height: 100%; background: #22c55e; transition: width .4s; }
+.youring { animation: you 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes you { 0% { transform: scale(.6); opacity: .9 } 100% { transform: scale(1.9); opacity: 0 } }
+.ping { animation: ping 1.2s ease-out 4; transform-box: fill-box; transform-origin: center; }
+@keyframes ping { 0% { transform: scale(.5); opacity: 1 } 100% { transform: scale(3); opacity: 0 } }

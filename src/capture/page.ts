@@ -11,12 +11,14 @@
 import '../route/page.css'
 import './page.css'
 import { strToU8, unzipSync, unzlibSync, zipSync, strFromU8 } from 'fflate'
-import { finalize } from './finalize.ts'
+import { finalize, shortest } from './finalize.ts'
 import type { GraphEdge, GraphNode, NavGraph } from '../graph/types.ts'
 import { allBuildings, esc, loadFloorFile } from '../buildings/registry.ts'
 import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
 import { StepDetector } from '../locate/tracker.ts'
 import { requestSensors, watchHeading, watchMotion } from '../locate/sensors.ts'
+import { createPlaqueReader, type PlaqueReader } from '../locate/ocr-browser.ts'
+import { FrameVote, rgbaToGray, type Gray } from '../locate/plaque.ts'
 import { clearSession, deletePhoto, getPhoto, loadSession, savePhoto, saveSession, type AddKind, type ClosedStatus, type Ev, type Facing, type Session } from './store.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -149,16 +151,21 @@ function startWalk() {
 </header>
 <div id="camWrap" class="small">
   <video id="video" playsinline muted autoplay></video>
-  <div id="camOff"><button id="camBtn" type="button">Turn on camera</button><button id="sensBtn" type="button">Turn on step counting</button></div>
+  <div id="scanBand" hidden></div>
+  <div id="camOff"><button id="camBtn" class="go" type="button">▶ Start walking</button><span class="camSub">Turns on the camera and step counting. Room-number plaques you pass log themselves.</span></div>
   <button id="camSize" type="button" aria-label="Bigger or smaller camera">⤢</button>
   <div id="camInfo"></div>
+  <div id="scanState" hidden></div>
+  <button id="scanToggle" type="button" hidden>Auto-scan: on</button>
 </div>
 <main id="mapMain">
   <div id="stage">
     <svg id="map"><g id="plan"></g><g id="base"></g><g id="rt"></g><g id="marks"></g><g id="taps"></g><g id="cap"></g></svg>
     <label id="plantog"><input type="checkbox" id="showplan" checked> floor plan</label>
     <button id="recenter" type="button">Fit</button>
-    <div id="hint">Tap a point on the map, then tell it what you see.</div>
+    <div id="hint">Point the camera at room numbers as you walk. Tap the map for anything else.</div>
+    <div id="legend"><span><i class="lg-walk"></i>walked</span><span><i class="lg-chk"></i>checked</span><span><i class="lg-plq">✓</i>plaque</span><span><i class="lg-you"></i>you</span><span><i class="lg-cls"></i>closed</span><span>★ landmark</span></div>
+    <div id="seenBanner" hidden></div>
   </div>
 </main>
 <div id="sheet" hidden></div>
@@ -201,8 +208,14 @@ function startWalk() {
   })
   svg.addEventListener('pointercancel', () => { pointers = 0; down = null })
 
-  $('#camBtn').addEventListener('click', startCamera)
-  $('#sensBtn').addEventListener('click', startSensors)
+  $('#camBtn').addEventListener('click', () => { startSensors(); startCamera() }) // both inside the tap, for iOS permissions
+  $('#scanToggle').addEventListener('click', () => {
+    scanOn = !scanOn
+    $('#scanToggle').textContent = `Auto-scan: ${scanOn ? 'on' : 'off'}`
+    $('#scanBand').hidden = !scanOn
+    $('#scanState').hidden = !scanOn
+    if (scanOn) startScanning()
+  })
   $('#camSize').addEventListener('click', () => { $('#camWrap').classList.toggle('small'); $('#camWrap').classList.toggle('big') })
   $('#menuBtn').addEventListener('click', openMenu)
   $('#closeMenu').addEventListener('click', () => { $('#menu').hidden = true })
@@ -234,12 +247,15 @@ async function startCamera() {
     const v = $<HTMLVideoElement>('#video')
     v.srcObject = stream
     await v.play()
-    $('#camBtn').hidden = true
+    $('#camOff').hidden = true
     $('#camWrap').classList.add('live')
+    $('#scanToggle').hidden = false
+    $('#scanBand').hidden = !scanOn
+    $('#scanState').hidden = !scanOn
+    startScanning()
   } catch (e) {
-    toast(`Camera didn't start (${(e as Error).name}). Photos will use the photo picker instead.`)
+    toast(`Camera didn't start (${(e as Error).name}). Plaques can still be logged by hand, with the photo picker.`)
   }
-  if (!sensorsOn) startSensors()
 }
 function stopCamera() { stream?.getTracks().forEach((t) => t.stop()); stream = null }
 
@@ -248,7 +264,6 @@ async function startSensors() {
   const st = await requestSensors()
   if (st !== 'granted') { toast(st === 'denied' ? 'Motion access was turned down, so steps won\'t be counted. That\'s OK.' : 'This device has no motion sensors.'); return }
   sensorsOn = true
-  $('#sensBtn').hidden = true
   watchHeading((deg) => { heading = deg; info() })
   watchMotion((t, x, y, z) => {
     if (steps.push(t, x, y, z)) {
@@ -324,15 +339,21 @@ function persist() { clearTimeout(saveTimer); saveTimer = window.setTimeout(() =
 function status() {
   const visited = new Set<string>(), missing = new Set<string>(), closed = new Map<string, ClosedStatus>()
   const plaques = new Map<string, Facing>(), landmarks = new Map<string, string>()
-  let here: string | null = null
+  const plaqueNodes = new Set<string>(), walked: string[][] = []
+  let here: string | null = null, lastAuto: { node: string; t: number } | null = null
   for (const e of S!.events) {
     if (e.type === 'checkin') { visited.add(e.node); missing.delete(e.node); here = e.node }
+    else if (e.type === 'walked') { e.nodes.forEach((id) => visited.add(id)); walked.push(e.nodes) }
     else if (e.type === 'missing') missing.add(e.node)
     else if (e.type === 'closed') { const k = ekey(e.a, e.b); if (e.status === 'open') closed.delete(k); else closed.set(k, e.status) }
-    else if (e.type === 'plaque') plaques.set(e.room, e.faces)
+    else if (e.type === 'plaque') {
+      plaques.set(e.room, e.faces); plaqueNodes.add(e.node)
+      if (e.door) visited.add(e.door)
+      if (e.auto) lastAuto = { node: e.node, t: Date.parse(e.t) }
+    }
     else if (e.type === 'landmark') landmarks.set(e.node, e.text)
   }
-  return { visited, missing, closed, plaques, landmarks, here }
+  return { visited, missing, closed, plaques, plaqueNodes, landmarks, here, walked, lastAuto }
 }
 const ekey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`)
 const toVisit = () => g.nodes.filter((n) => n.type !== 'room' && n.type !== 'space')
@@ -343,6 +364,11 @@ function render() {
   const st = status()
   const cap = $<SVGGElement>('#cap')
   cap.innerHTML = ''
+  // Hallways walked between plaques: a wide green band under everything else.
+  for (const path of st.walked) {
+    const pts = path.map((id) => N.get(id)).filter((n): n is GraphNode => !!n)
+    if (pts.length > 1) svgEl('polyline', { points: pts.map((n) => `${sx(n)},${sy(n)}`).join(' '), fill: 'none', stroke: 'rgba(22,163,74,.35)', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, cap)
+  }
   for (const [k, v] of st.closed) {
     const [a, b] = k.split('|').map((id) => N.get(id)!)
     if (a && b) svgEl('line', { x1: sx(a), y1: sy(a), x2: sx(b), y2: sy(b), stroke: STATUS_COLOR[v], 'stroke-width': 0.45, 'stroke-dasharray': '.5 .4' }, cap)
@@ -359,18 +385,30 @@ function render() {
     if (fill !== 'none') svgEl('circle', { cx: sx(n), cy: sy(n), r: small ? (vis ? 0.42 : 0.3) : 0.5, fill, stroke: n.inferred && !vis ? '#f59e0b' : 'none', 'stroke-width': 0.08 }, cap)
     if (gone) svgEl('text', { x: sx(n), y: sy(n) + 0.25, 'font-size': 0.9, 'text-anchor': 'middle', fill: '#374151' }, cap).textContent = '×'
     if (st.landmarks.has(n.id)) svgEl('text', { x: sx(n) + 0.5, y: sy(n) - 0.4, 'font-size': 0.9 }, cap).textContent = '★'
+    if (st.plaqueNodes.has(n.id)) {
+      svgEl('circle', { cx: sx(n), cy: sy(n), r: 0.85, fill: 'none', stroke: '#16a34a', 'stroke-width': 0.22 }, cap)
+      svgEl('text', { x: sx(n) + 0.75, y: sy(n) - 0.6, 'font-size': 0.95, fill: '#16a34a', 'font-weight': 700 }, cap).textContent = '✓'
+    }
+  }
+  if (st.lastAuto && Date.now() - st.lastAuto.t < 6000) {
+    const n = N.get(st.lastAuto.node)
+    if (n) svgEl('circle', { class: 'ping', cx: sx(n), cy: sy(n), r: 1, fill: 'none', stroke: '#16a34a', 'stroke-width': 0.3 }, cap)
   }
   for (const e of S!.events) {
     if (e.type !== 'add') continue
     svgEl('circle', { cx: e.x, cy: -e.y, r: 0.55, fill: '#ea580c' }, cap)
     svgEl('text', { x: e.x, y: -e.y - 0.8, 'font-size': 0.8, 'text-anchor': 'middle', fill: '#9a3412' }, cap).textContent = e.label || e.kind
   }
-  if (st.here) { const h = N.get(st.here)!; svgEl('circle', { cx: sx(h), cy: sy(h), r: 0.9, fill: 'none', stroke: '#2563eb', 'stroke-width': 0.25 }, cap) }
+  if (st.here) {
+    const h = N.get(st.here)!
+    svgEl('circle', { class: 'youring', cx: sx(h), cy: sy(h), r: 1.4, fill: 'rgba(37,99,235,.15)', stroke: 'none' }, cap)
+    svgEl('circle', { cx: sx(h), cy: sy(h), r: 0.6, fill: '#2563eb', stroke: '#fff', 'stroke-width': 0.2 }, cap)
+  }
   if (selected) { const n = N.get(selected)!; svgEl('circle', { cx: sx(n), cy: sy(n), r: 1.2, fill: 'rgba(37,99,235,.18)', stroke: '#2563eb', 'stroke-width': 0.15 }, cap) }
   if (tapPoint) svgEl('circle', { cx: tapPoint.x, cy: -tapPoint.y, r: 0.8, fill: 'rgba(234,88,12,.25)', stroke: '#ea580c', 'stroke-width': 0.15 }, cap)
 
   const tv = toVisit(), done = tv.filter((n) => st.visited.has(n.id)).length
-  $('#progress').innerHTML = `<span>Checked <b>${done}</b>/${tv.length} points</span><span><b>${st.plaques.size}</b> plaques</span><span><b>${st.closed.size}</b> closed</span><span><b>${st.landmarks.size}</b> landmarks</span>`
+  $('#progress').innerHTML = `<div class="bar"><i style="width:${tv.length ? Math.round((100 * done) / tv.length) : 0}%"></i></div><span>Checked <b>${done}</b>/${tv.length} points</span><span><b>${st.plaques.size}</b> plaques</span><span><b>${st.closed.size}</b> closed</span><span><b>${st.landmarks.size}</b> landmarks</span>`
 }
 
 // ---------------------------------------------------------------- tapping the map
@@ -483,16 +521,107 @@ function openNode(n: GraphNode) {
   sheet.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => b.addEventListener('click', async () => { await removeEvent(b.dataset.del!); openNode(n) }))
 }
 
-function checkin(n: GraphNode) {
+function checkin(n: GraphNode, quiet = false) {
   const st = status()
   const taken = sensorsOn ? steps.steps - lastCheckinSteps : null
   const walkHeading = walkSin || walkCos ? (((Math.atan2(walkSin, walkCos) * 180) / Math.PI) + 360) % 360 : null
   add({ type: 'checkin', node: n.id, from: st.here, steps: st.here ? taken : null, walkHeading: st.here ? round1(walkHeading) : null, heading: round1(heading) },
-    `Checked in at ${label(n)}${taken && st.here ? ` · ${taken} steps ≈ ${Math.round(taken * S!.stride)} m` : ''}`)
+    quiet ? undefined : `Checked in at ${label(n)}${taken && st.here ? ` · ${taken} steps ≈ ${Math.round(taken * S!.stride)} m` : ''}`)
   lastCheckinSteps = steps.steps; walkSin = 0; walkCos = 0
-  closeSheet()
+  if (!quiet) closeSheet()
   info()
 }
+
+// ---------------------------------------------------------------- automatic plaque scanning
+// While the camera is on, every frame in the middle of the preview is searched
+// for a room number (the same reader as the "Where am I?" page). When two of
+// three frames agree on a room on this map, the walk logs it by itself: the
+// plaque, a check-in at that door's hallway point, and the hallway walked since
+// the last plaque. Then the map moves to show where you are.
+let reader: PlaqueReader | null = null
+let readerP: Promise<PlaqueReader> | null = null
+let scanOn = true, scanning = false
+const vote = new FrameVote(2, 3)
+const lastSeen = new Map<string, number>()
+const frameCanvas = document.createElement('canvas')
+const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true })!
+const FRAME_W = 720
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function scanState(t: string) { $('#scanState').textContent = t }
+const roomNumbers = () => [...new Set(g.nodes.filter((n) => (n.type === 'room' || n.type === 'restroom') && n.room).map((n) => n.room!))]
+
+/** The part of the video inside the scan band (the preview is object-fit: cover). */
+function grabBand(v: HTMLVideoElement): Gray | null {
+  const vw = v.videoWidth, vh = v.videoHeight
+  if (!vw || !vh) return null
+  const vr = v.getBoundingClientRect(), br = $('#scanBand').getBoundingClientRect()
+  const k = Math.max(vr.width / vw, vr.height / vh)
+  const ox = (vr.width - vw * k) / 2, oy = (vr.height - vh * k) / 2
+  const sx0 = Math.max(0, (br.left - vr.left - ox) / k), sy0 = Math.max(0, (br.top - vr.top - oy) / k)
+  const sw = Math.min(vw - sx0, br.width / k), sh = Math.min(vh - sy0, br.height / k)
+  if (sw < 20 || sh < 20) return null
+  const w = FRAME_W, h = Math.round((FRAME_W * sh) / sw)
+  frameCanvas.width = w; frameCanvas.height = h
+  frameCtx.drawImage(v, sx0, sy0, sw, sh, 0, 0, w, h)
+  return rgbaToGray(frameCtx.getImageData(0, 0, w, h).data, w, h)
+}
+
+async function startScanning() {
+  if (!scanOn || scanning || !stream) return
+  scanning = true
+  try {
+    scanState('Loading the text reader…')
+    readerP ??= createPlaqueReader(roomNumbers(), (p, status) => { if (/load|init/i.test(status)) scanState(`Loading the text reader… ${Math.round(p * 100)}%`) })
+    reader = await readerP
+    scanState('Looking for room numbers…')
+    const v = $<HTMLVideoElement>('#video')
+    while (scanOn && stream) {
+      await pause(150) // always hand the browser a moment, so taps stay responsive
+      const frame = grabBand(v)
+      if (!frame) continue
+      let res = await reader.read(frame)
+      // Plaques come dark-on-light or light-on-dark depending on the building.
+      if (!res.line) res = await reader.read({ ...frame, d: frame.d.map((v) => 255 - v) })
+      if (!scanOn) break
+      const agreed = vote.push(res.room)
+      scanState(res.room ? `Reading ${res.room}…` : res.line ? 'Hold steady on the number…' : 'Looking for room numbers…')
+      $('#scanBand').classList.toggle('hit', !!res.room)
+      if (agreed) { vote.reset(); await onPlaqueSeen(agreed) }
+    }
+  } catch (e) {
+    scanState(`Auto-scan stopped (${(e as Error).message}). Log plaques by hand for now.`)
+  } finally { scanning = false }
+}
+
+async function onPlaqueSeen(room: string) {
+  const now = Date.now()
+  if ((lastSeen.get(room) ?? 0) > now - 30_000) return // just logged it
+  lastSeen.set(room, now)
+  const roomNode = g.nodes.find((n) => n.room === room && (n.type === 'room' || n.type === 'restroom'))
+  if (!roomNode) return
+  const guess = guessPlaque(roomNode)
+  const door = guess.door ? N.get(guess.door)! : null
+  const hall = door ? (adj.get(door.id) ?? []).map((e) => N.get(e.a === door.id ? e.b : e.a)!).find((o) => o.type === 'corridor') ?? null : null
+  const at = hall ?? door ?? roomNode
+  const st = status()
+  // The hallway walked since the last plaque, if the step count makes the shortest way plausible.
+  if (st.here && st.here !== at.id) {
+    const p = shortest(g, st.here, at.id)
+    const taken = sensorsOn ? steps.steps - lastCheckinSteps : null
+    if (p && (taken === null ? p.length < 80 : p.length < taken * S!.stride * 1.7 + 6)) add({ type: 'walked', from: st.here, to: at.id, nodes: p.nodes })
+  }
+  const photo = await snap()
+  add({ type: 'plaque', node: roomNode.id, room, door: guess.door, faces: guess.faces, heading: round1(heading), auto: true, photo: photo ?? undefined })
+  checkin(at, true)
+  navigator.vibrate?.(60)
+  if (!fm.userMoved) fm.centerOn(at)
+  const banner = $('#seenBanner')
+  banner.innerHTML = `📍 You're at <b>${esc(label(roomNode))}</b>. Plaque logged.`
+  banner.hidden = false
+  clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => { banner.hidden = true; render() }, 4000)
+}
+let bannerTimer = 0
 const round1 = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10)
 
 function textForm(title: string, placeholder: string, withPhoto: boolean, save: (text: string, photo?: string) => void) {
@@ -584,7 +713,8 @@ function describe(e: Ev): string {
     case 'checkin': return `Checked in: ${at}${e.steps !== null ? ` (${e.steps} steps)` : ''}`
     case 'missing': return `Not here: ${at}${e.note ? ` (${e.note})` : ''}`
     case 'closed': return `${e.status === 'open' ? 'Open' : e.status}: ${label(N.get(e.a)!)} ↔ ${label(N.get(e.b)!)}`
-    case 'plaque': return `Plaque ${e.room}, faces ${e.faces}${e.photo ? ' 📷' : ''}`
+    case 'plaque': return `Plaque ${e.room}, faces ${e.faces}${e.auto ? ' (auto)' : ''}${e.photo ? ' 📷' : ''}`
+    case 'walked': return `Walked ${e.nodes.length} points: ${label(N.get(e.from) ?? g.nodes[0])} → ${label(N.get(e.to) ?? g.nodes[0])}`
     case 'landmark': return `Landmark: ${e.text}${e.photo ? ' 📷' : ''}`
     case 'rename': return `Correction: ${[e.room, e.name].filter(Boolean).join(' · ')}`
     case 'add': return `Missing ${e.kind}: ${e.label || '(no label)'}${e.photo ? ' 📷' : ''}`

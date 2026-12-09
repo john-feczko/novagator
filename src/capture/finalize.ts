@@ -81,7 +81,12 @@ export function finalize(s: Session, today: string): Finalized {
         if (a && b) addEdge(a, b, e.kind === 'doorway' && a.type !== 'door' && b.type !== 'door' ? 'corridor' : e.kind)
         break
       }
-      case 'plaque': plaqueEvs.set(e.room, e); break
+      case 'plaque': {
+        plaqueEvs.set(e.room, e)
+        for (const id of [e.node, e.door]) { const n = live(id); if (n) { delete n.inferred; n.verified = today } } // seen on site
+        break
+      }
+      case 'walked': for (const id of e.nodes) { const n = live(id); if (n) { delete n.inferred; n.verified = today } } break
       case 'add': applyAdd(e); break
       case 'photo': break
       case 'note': if (e.note) problems.push(`Note${e.node && N.get(e.node) ? ` at ${label(N.get(e.node)!)}` : ''}: ${e.note}`); break

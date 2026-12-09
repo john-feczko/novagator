@@ -27,7 +27,7 @@ floor plan ──► AI + builder prompt ──► draft zip ──► capture a
 
 1. New Claude chat. Paste `NOVAGATOR_NEW_FLOOR_PROMPT.md` and attach the floor plan PDF. Send.
 2. Claude replies with a **walkthrough page** (draft map + **Start walkthrough** button). Open it on the iPhone and tap the button: the capture app opens with the draft loaded.
-3. Walk the floor, then Menu → **Finish & publish to Novagator**. The floor is live on the home page.
+3. Tap **Start walking** and walk past the room-number plaques with the camera on them; they log themselves and the map fills in. Then Menu → **Finish & publish to Novagator**. The floor is live on the home page.
 
 Published floors are stored in Vercel Blob (`api/`), not in the repo. To make one permanent in the repo, download its files from the Blob store into `src/buildings/<id>/`.
 To require a code for publishing, set `NOVAGATOR_PUBLISH_CODE` in the Vercel project's environment variables.

@@ -12,7 +12,9 @@ export type Ev = Base & (
   | { type: 'checkin'; node: string; from: string | null; steps: number | null; walkHeading: number | null; heading: number | null }
   | { type: 'missing'; node: string }
   | { type: 'closed'; a: string; b: string; status: ClosedStatus }
-  | { type: 'plaque'; node: string; room: string; door: string | null; faces: Facing; heading: number | null }
+  | { type: 'plaque'; node: string; room: string; door: string | null; faces: Facing; heading: number | null; auto?: boolean }
+  /** Hallway walked between two automatic plaque fixes (the shortest path between them). */
+  | { type: 'walked'; from: string; to: string; nodes: string[] }
   | { type: 'landmark'; node: string; text: string }
   | { type: 'rename'; node: string; room?: string; name?: string }
   | { type: 'add'; kind: AddKind; x: number; y: number; near: string | null; label: string }
