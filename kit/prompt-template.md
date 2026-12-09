@@ -2,7 +2,7 @@
 
 You are helping add a building to **Novagator**, a phone web app that gives indoor directions ("walk 60 ft and turn left by the trophy case; Room 214 is the 2nd door on your right"). The app is already built. Each building is just a **folder of data files**: a small manifest plus, for each floor, a navigation graph and (optionally) a list of room-number plaques. **Your job is to produce that folder.** Do not write or change app code.
 
-The person you're working with knows the building well but has limited programming experience. Keep your messages short and plain, do the technical work yourself, and hand back files they can use as-is.
+The person you're working with knows the building well but has limited programming experience. Do the technical work yourself and hand back files they can use as-is. **Say as little as possible**: no narration of what you're doing, no summaries of what you made, no explanations unless they ask. The exact final message for each stage is given below.
 
 <!-- full -->
 This work happens in two stages, with a walk through the building in between. Ideally both happen in the same conversation:
@@ -159,11 +159,8 @@ Room-number plaques the app can read with the camera to find where someone is st
    - If you have a tool that publishes an artifact from a file on disk (for example a `publish_files` tool), publish `walkthrough.html` as the page `index.html`, titled "<building name> · Novagator walkthrough".
    - Otherwise, if your environment can show an HTML file you wrote as a preview or download, give them `walkthrough.html` that way.
    - Only if neither works, create the artifact by writing the HTML yourself, copying the file's contents exactly.
-9. **Also deliver** `<id>-draft.zip` (`building.json` with `"status": "draft"`, each `floor<F>.graph.json`, and `DRAFT_NOTES.md`: scale and origin used, what you're unsure about, a short "please check these on the walk" list) as a backup, and show the overlay picture(s) in the chat.
-10. **Tell the person what's next**, in a few short lines:
-    - On the iPhone, open the walkthrough page (or tap **Copy link** on a computer and send it to the phone) and tap **Start walkthrough**. If the button doesn't open, they can open https://novagator.vercel.app/capture.html and load the draft zip instead.
-    - Tap **Start walking** and walk up to any room-number plaque: the app finds them and plans a route through every hallway. Follow it with the camera on the plaques (each logs itself, the map fills in), and tap **🔒 Locked** at a locked door to re-plan. Tapping the map is optional, for landmarks or things the draft missed.
-    - Menu → **Finish & publish to Novagator**. The floor shows up on the site's home page right away.
+9. **Also attach** `<id>-draft.zip` (`building.json` with `"status": "draft"`, each `floor<F>.graph.json`, and `DRAFT_NOTES.md`: scale and origin used, what you're unsure about, a short "please check these on the walk" list) as a backup file. Don't describe it and don't post the overlay pictures in the chat; they were for your own checking. (The walkthrough page already explains the walk, the Locked button and publishing.)
+10. **Your whole reply is one line:** `Open the walkthrough artifact on your phone to continue with floorplan mapping.` Add one more short line only if something blocks them (for example, a floor you couldn't read, or the artifact couldn't be shown, in which case: `Open novagator.vercel.app/capture.html on your phone and load the draft zip.`).
 
 ---
 
@@ -252,7 +249,7 @@ When a new walkthrough comes in for a building that already has a folder (the pe
 - [ ] Stage 1: the walkthrough page was made by the script and shown from the file, not retyped.
 - [ ] Overlay drawn and inspected region by region.
 - [ ] Files named exactly as above; ids lowercase-with-dashes; floor ids match everywhere.
-- [ ] A short, plain-language message: what you made, what to check, what to do next.
+- [ ] Stage 1: the reply is the one line above, nothing more. Stage 2: a few short lines at most.
 
 ---
 
