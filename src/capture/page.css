@@ -118,3 +118,5 @@ summary { cursor: pointer; color: var(--blue); }
 @keyframes you { 0% { transform: scale(.6); opacity: .9 } 100% { transform: scale(1.9); opacity: 0 } }
 .ping { animation: ping 1.2s ease-out 4; transform-box: fill-box; transform-origin: center; }
 @keyframes ping { 0% { transform: scale(.5); opacity: 1 } 100% { transform: scale(3); opacity: 0 } }
+#scanBand.hit.angled { border-color: #facc15; }
+#seenBanner.far { background: #1e3a8a; }

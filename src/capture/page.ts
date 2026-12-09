@@ -18,7 +18,7 @@ import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
 import { StepDetector } from '../locate/tracker.ts'
 import { requestSensors, watchHeading, watchMotion } from '../locate/sensors.ts'
 import { createPlaqueReader, type PlaqueReader } from '../locate/ocr-browser.ts'
-import { FrameVote, rgbaToGray, type Gray } from '../locate/plaque.ts'
+import { FrameVote, HeadOnShape, plaqueView, rgbaToGray, type Gray, type PlaqueView } from '../locate/plaque.ts'
 import { clearSession, deletePhoto, getPhoto, loadSession, savePhoto, saveSession, type AddKind, type ClosedStatus, type Ev, type Facing, type Session } from './store.ts'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -542,7 +542,9 @@ let reader: PlaqueReader | null = null
 let readerP: Promise<PlaqueReader> | null = null
 let scanOn = true, scanning = false
 const vote = new FrameVote(2, 3)
-const lastSeen = new Map<string, number>()
+const lastSeen = new Map<string, { t: number; near: boolean }>()
+const shape = new HeadOnShape()          // learns this building's head-on digit shape
+const recentViews: { room: string | null; view: PlaqueView | null }[] = []
 const frameCanvas = document.createElement('canvas')
 const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true })!
 const FRAME_W = 720
@@ -584,23 +586,48 @@ async function startScanning() {
       // Plaques come dark-on-light or light-on-dark depending on the building.
       if (!res.line) res = await reader.read({ ...frame, d: frame.d.map((v) => 255 - v) })
       if (!scanOn) break
+      // Is the number seen straight on (you're at that door) or at a slant (down the hall)?
+      const view = res.room && res.line ? plaqueView(res.line, shape.value) : null
+      if (view) shape.add(view.aspect)
+      recentViews.push({ room: res.room, view }); if (recentViews.length > 3) recentViews.shift()
       const agreed = vote.push(res.room)
-      scanState(res.room ? `Reading ${res.room}…` : res.line ? 'Hold steady on the number…' : 'Looking for room numbers…')
+      scanState(res.room ? `Reading ${res.room}${view ? (view.headOn ? ' · head-on ✓' : ` · at an angle (~${view.angleDeg}°)`) : ''}…` : res.line ? 'Hold steady on the number…' : 'Looking for room numbers…')
       $('#scanBand').classList.toggle('hit', !!res.room)
-      if (agreed) { vote.reset(); await onPlaqueSeen(agreed) }
+      $('#scanBand').classList.toggle('angled', !!view && !view.headOn)
+      if (agreed) {
+        const views = recentViews.filter((r) => r.room === agreed && r.view).map((r) => r.view!)
+        vote.reset(); recentViews.length = 0
+        await onPlaqueSeen(agreed, views)
+      }
     }
   } catch (e) {
     scanState(`Auto-scan stopped (${(e as Error).message}). Log plaques by hand for now.`)
   } finally { scanning = false }
 }
 
-async function onPlaqueSeen(room: string) {
+async function onPlaqueSeen(room: string, views: PlaqueView[]) {
   const now = Date.now()
-  if ((lastSeen.get(room) ?? 0) > now - 30_000) return // just logged it
-  lastSeen.set(room, now)
+  // Head-on in any agreeing frame = you're at that door. Otherwise it was read
+  // from down the hall: log the plaque, but don't move you there.
+  const near = !views.length || views.some((v) => v.headOn)
+  const angle = views.length ? Math.round(views.reduce((a, v) => a + v.angleDeg, 0) / views.length) : undefined
+  const prev = lastSeen.get(room)
+  if (prev && prev.t > now - 30_000 && (prev.near || !near)) return // already logged; only a closer look upgrades it
+  lastSeen.set(room, { t: now, near })
   const roomNode = g.nodes.find((n) => n.room === room && (n.type === 'room' || n.type === 'restroom'))
   if (!roomNode) return
   const guess = guessPlaque(roomNode)
+  const banner = $('#seenBanner')
+  const showBanner = (html: string, far: boolean) => {
+    banner.innerHTML = html; banner.classList.toggle('far', far); banner.hidden = false
+    clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => { banner.hidden = true; render() }, 4000)
+  }
+  if (!near) {
+    const already = status().plaques.has(room)
+    if (!already) add({ type: 'plaque', node: roomNode.id, room, door: guess.door, faces: guess.faces, heading: round1(heading), auto: true, view: 'angled', angleDeg: angle })
+    showBanner(`👀 <b>${esc(label(roomNode))}</b> seen down the hall${angle ? ` (~${angle}° off)` : ''}. Face it up close to check in there.`, true)
+    return
+  }
   const door = guess.door ? N.get(guess.door)! : null
   const hall = door ? (adj.get(door.id) ?? []).map((e) => N.get(e.a === door.id ? e.b : e.a)!).find((o) => o.type === 'corridor') ?? null : null
   const at = hall ?? door ?? roomNode
@@ -612,14 +639,11 @@ async function onPlaqueSeen(room: string) {
     if (p && (taken === null ? p.length < 80 : p.length < taken * S!.stride * 1.7 + 6)) add({ type: 'walked', from: st.here, to: at.id, nodes: p.nodes })
   }
   const photo = await snap()
-  add({ type: 'plaque', node: roomNode.id, room, door: guess.door, faces: guess.faces, heading: round1(heading), auto: true, photo: photo ?? undefined })
+  add({ type: 'plaque', node: roomNode.id, room, door: guess.door, faces: guess.faces, heading: round1(heading), auto: true, view: 'head-on', angleDeg: angle, photo: photo ?? undefined })
   checkin(at, true)
   navigator.vibrate?.(60)
   if (!fm.userMoved) fm.centerOn(at)
-  const banner = $('#seenBanner')
-  banner.innerHTML = `📍 You're at <b>${esc(label(roomNode))}</b>. Plaque logged.`
-  banner.hidden = false
-  clearTimeout(bannerTimer); bannerTimer = window.setTimeout(() => { banner.hidden = true; render() }, 4000)
+  showBanner(`📍 You're at <b>${esc(label(roomNode))}</b>. Plaque logged.`, false)
 }
 let bannerTimer = 0
 const round1 = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10)
@@ -713,7 +737,7 @@ function describe(e: Ev): string {
     case 'checkin': return `Checked in: ${at}${e.steps !== null ? ` (${e.steps} steps)` : ''}`
     case 'missing': return `Not here: ${at}${e.note ? ` (${e.note})` : ''}`
     case 'closed': return `${e.status === 'open' ? 'Open' : e.status}: ${label(N.get(e.a)!)} ↔ ${label(N.get(e.b)!)}`
-    case 'plaque': return `Plaque ${e.room}, faces ${e.faces}${e.auto ? ' (auto)' : ''}${e.photo ? ' 📷' : ''}`
+    case 'plaque': return `Plaque ${e.room}, faces ${e.faces}${e.auto ? (e.view === 'angled' ? ' (auto, seen from down the hall)' : ' (auto)') : ''}${e.photo ? ' 📷' : ''}`
     case 'walked': return `Walked ${e.nodes.length} points: ${label(N.get(e.from) ?? g.nodes[0])} → ${label(N.get(e.to) ?? g.nodes[0])}`
     case 'landmark': return `Landmark: ${e.text}${e.photo ? ' 📷' : ''}`
     case 'rename': return `Correction: ${[e.room, e.name].filter(Boolean).join(' · ')}`

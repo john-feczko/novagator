@@ -268,7 +268,7 @@ export interface PlaqueRead {
   room: string | null          // agreed room, or null
   votes: Record<string, number>
   readings: string[]           // raw OCR text, for the debug panel
-  line: Box | null             // where the number was found (frame pixels)
+  line: TextLine | null        // where the number was found (frame pixels), with its glyph boxes
 }
 
 /** Crop sizes tried for each line. Tesseract's answer swings with scale, so
@@ -308,4 +308,66 @@ export async function readPlaque(g: Gray, rooms: readonly string[], read: LineRe
     if (ranked.length) return { room: null, votes, readings, line: L }
   }
   return { room: null, votes: {}, readings, line: lines[0] ?? null }
+}
+
+// ---------------------------------------------------------------- viewing angle
+
+/** How a plaque's number is being seen: straight on, or at a slant from down
+ *  the hall. Uses only the number's shape, not its size:
+ *   - squish: digits seen at an angle look narrower than they are tall.
+ *     `squish` = this frame's digit width/height ÷ the head-on width/height,
+ *     about cos(viewing angle): 1 = straight on, 0.5 = 60° off to the side.
+ *   - taper: the end of the number nearer the camera looks taller. `taper` =
+ *     right-end height ÷ left-end height, so >1 means the plaque's right side is
+ *     nearer (you're off to its right, looking left at it), <1 the opposite.
+ *  Thin bars ("1", "I") are left out of the width measure. */
+export interface PlaqueView {
+  squish: number
+  taper: number
+  headOn: boolean
+  /** Which side of the plaque you're standing on, if the slant is clear. */
+  side: 'left' | 'right' | null
+  aspect: number   // raw digit width/height this frame (for learning the head-on value)
+  angleDeg: number // rough viewing angle off straight-on
+}
+
+export const HEAD_ON_SQUISH = 0.82 // cos 35°
+export const HEAD_ON_TAPER = 0.07
+
+export function plaqueView(line: Pick<TextLine, 'parts'>, headOnAspect: number): PlaqueView | null {
+  const parts = line.parts
+  if (parts.length < 2) return null
+  const wide = parts.filter((p) => p.x1 - p.x0 >= (p.y1 - p.y0) * 0.3)
+  if (!wide.length) return null
+  const ratios = wide.map((p) => (p.x1 - p.x0) / (p.y1 - p.y0)).sort((a, b) => a - b)
+  const aspect = ratios[Math.floor(ratios.length / 2)]
+  // Glyph height against position along the line (least squares), then compare the two ends.
+  const xs = parts.map((p) => (p.x0 + p.x1) / 2), hs = parts.map((p) => p.y1 - p.y0)
+  const mx = xs.reduce((a, v) => a + v, 0) / xs.length, mh = hs.reduce((a, v) => a + v, 0) / hs.length
+  let sxy = 0, sxx = 0
+  xs.forEach((x, i) => { sxy += (x - mx) * (hs[i] - mh); sxx += (x - mx) ** 2 })
+  const slope = sxx > 0 ? sxy / sxx : 0
+  const span = Math.max(...parts.map((p) => p.x1)) - Math.min(...parts.map((p) => p.x0))
+  const hl = mh - (slope * span) / 2, hr = mh + (slope * span) / 2
+  const taper = hl > 0 ? hr / hl : 1
+  const squish = Math.min(1.2, aspect / headOnAspect)
+  const headOn = squish >= HEAD_ON_SQUISH && Math.abs(taper - 1) <= HEAD_ON_TAPER
+  const slanted = !headOn && Math.abs(taper - 1) > 0.03
+  return { squish, taper, headOn, side: slanted ? (taper > 1 ? 'right' : 'left') : null, aspect,
+    angleDeg: Math.round((Math.acos(Math.max(0, Math.min(1, squish))) * 180) / Math.PI) }
+}
+
+/** Learns the head-on digit shape for a building from what the camera sees:
+ *  the widest-looking readings are the straight-on ones. Starts from a typical
+ *  sign typeface until it has enough readings. */
+export class HeadOnShape {
+  private seen: number[] = []
+  private readonly fallback: number
+  constructor(fallback = 0.62) { this.fallback = fallback }
+  add(aspect: number) { if (aspect > 0.2 && aspect < 1.5) { this.seen.push(aspect); if (this.seen.length > 200) this.seen.shift() } }
+  get value(): number {
+    if (this.seen.length < 6) return this.fallback
+    const s = [...this.seen].sort((a, b) => a - b)
+    return s[Math.floor(s.length * 0.85)]
+  }
 }
