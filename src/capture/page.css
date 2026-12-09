@@ -123,7 +123,12 @@ summary { cursor: pointer; color: var(--blue); }
 /* planned route */
 #nextStep { position: absolute; left: 10px; right: 64px; top: 10px; background: rgba(255,255,255,.95); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 15px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
 #nextStep .ns2 { font-size: 12px; color: var(--muted); margin-top: 2px; }
-#lockBtn { position: absolute; right: 12px; bottom: 56px; background: #dc2626; color: #fff; border: 0; border-radius: 14px; padding: 13px 18px; font: inherit; font-size: 16px; font-weight: 650; box-shadow: 0 4px 14px rgba(220,38,38,.35); }
+#actBtns { position: absolute; right: 12px; bottom: 56px; display: flex; gap: 8px; }
+#lockBtn { background: #dc2626; color: #fff; border: 0; border-radius: 14px; padding: 13px 18px; font: inherit; font-size: 16px; font-weight: 650; box-shadow: 0 4px 14px rgba(220,38,38,.35); }
 #seenBanner { top: auto; bottom: 120px; }
 .doorMark circle { animation: dm 1s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
 @keyframes dm { from { transform: scale(.85) } to { transform: scale(1.15) } }
+#doneBtn { background: #16a34a; color: #fff; border: 0; border-radius: 14px; padding: 13px 18px; font: inherit; font-size: 16px; font-weight: 650; box-shadow: 0 4px 14px rgba(22,163,74,.35); }
+#doneBtn:disabled { opacity: .7; }
+.openLink { display: block; text-align: center; text-decoration: none; padding: 13px; border-radius: 10px; font-weight: 650; }
+.walk #toast { bottom: calc(120px + env(safe-area-inset-bottom)); }

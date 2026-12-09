@@ -16,7 +16,7 @@ import { nextStep, planCoverage, type Plan } from './coverage.ts'
 import type { GraphEdge, GraphNode, NavGraph } from '../graph/types.ts'
 import { allBuildings, esc, loadFloorFile } from '../buildings/registry.ts'
 import { createFloorMap, svgEl, sx, sy, type FloorMap } from '../ui/floormap.ts'
-import { StepDetector } from '../locate/tracker.ts'
+import { StepDetector, Tracker } from '../locate/tracker.ts'
 import { requestSensors, watchHeading, watchMotion } from '../locate/sensors.ts'
 import { createPlaqueReader, type PlaqueReader } from '../locate/ocr-browser.ts'
 import { FrameVote, HeadOnShape, plaqueView, rgbaToGray, signPhrases, type Gray, type PlaqueView, type Sign } from '../locate/plaque.ts'
@@ -168,7 +168,7 @@ function startWalk() {
     <label id="plantog"><input type="checkbox" id="showplan" checked> floor plan</label>
     <button id="recenter" type="button">Fit</button>
     <div id="nextStep"><b>Tap ▶ Start walking</b>, then walk up to any room-number plaque. Your route through every hallway appears once I know where you are.</div>
-    <button id="lockBtn" type="button" hidden>🔒 Locked</button>
+    <div id="actBtns"><button id="lockBtn" type="button" hidden>🔒 Locked</button><button id="doneBtn" type="button">✓ Done</button></div>
     <div id="legend"><span><i class="lg-walk"></i>walked</span><span><i class="lg-chk"></i>checked</span><span><i class="lg-plq">✓</i>plaque</span><span><i class="lg-you"></i>you</span><span><i class="lg-cls"></i>closed</span><span>★ landmark</span></div>
     <div id="seenBanner" hidden></div>
   </div>
@@ -201,6 +201,8 @@ function startWalk() {
   requestAnimationFrame(() => fm.fitAll())
   $('#recenter').addEventListener('click', () => fm.fitAll())
   $('#lockBtn').addEventListener('click', lockedAhead)
+  $('#doneBtn').addEventListener('click', doneAndPublish)
+  tracker = new Tracker(g)
 
   // A tap (not a drag) picks the nearest point, or an empty spot.
   let down: { x: number; y: number; n: number } | null = null
@@ -274,6 +276,7 @@ async function startSensors() {
   watchMotion((t, x, y, z) => {
     if (steps.push(t, x, y, z)) {
       if (heading !== null) { walkSin += Math.sin(heading * Math.PI / 180); walkCos += Math.cos(heading * Math.PI / 180) }
+      onStep()
       info()
     }
   })
@@ -375,16 +378,19 @@ function walkedEdges(st: ReturnType<typeof status>) {
  *  there as locked, count what you walked to get there, and re-plan. */
 function lockedAhead() {
   const st = status()
-  if (!plan || plan.path.length < 2 || !st.here) return
-  const P = plan.path.map((id) => N.get(id)!)
-  const meters = sensorsOn ? (steps.steps - lastCheckinSteps) * S!.stride : 0
-  let k = 0, acc = 0
-  while (k < P.length - 2 && acc + Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) < meters) { acc += Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y); k++ }
-  const a = P[k], b = P[k + 1]
-  if (k > 0) add({ type: 'walked', from: P[0].id, to: a.id, nodes: plan.path.slice(0, k + 1) })
-  add({ type: 'closed', a: a.id, b: b.id, status: 'locked', note: 'Locked button during the walk' })
-  if (k > 0) checkin(a, true)
-  toast(`Locked door marked${k > 0 ? ` about ${Math.round(acc * 3.281)} ft along` : ' just ahead'}. New route ready. (Undo it in Menu → Everything logged.)`)
+  if (!st.here) return
+  // Where you are now: the live position's hallway edge, or the first stretch of the route.
+  let A: string | null = live?.a ?? null, B: string | null = live?.b ?? null
+  if (!A || !B) { if (!plan || plan.path.length < 2) return; A = plan.path[0]; B = plan.path[1] }
+  // Of the two ends, the one you reached first is on your side of the door.
+  const da = A === st.here ? 0 : shortest(g, st.here, A)?.length ?? Infinity
+  const db = B === st.here ? 0 : shortest(g, st.here, B)?.length ?? Infinity
+  if (db < da) [A, B] = [B, A]
+  const near = N.get(A)!, far = N.get(B)!
+  if (near.id !== st.here) { const p = shortest(g, st.here, near.id); if (p) add({ type: 'walked', from: st.here, to: near.id, nodes: p.nodes }) }
+  add({ type: 'closed', a: near.id, b: far.id, status: 'locked', note: 'Locked button during the walk' })
+  checkin(near, true)
+  toast('Locked door marked where you are. New route ready. (Undo it in Menu → Everything logged.)')
 }
 const toVisit = () => g.nodes.filter((n) => n.type !== 'room' && n.type !== 'space')
 
@@ -457,11 +463,7 @@ function render() {
 
   lastHere = st.here
   drawArrow()
-  if (st.here) {
-    const h = N.get(st.here)!
-    svgEl('circle', { class: 'youring', cx: sx(h), cy: sy(h), r: 1.4, fill: 'rgba(37,99,235,.15)', stroke: 'none' }, cap)
-    svgEl('circle', { cx: sx(h), cy: sy(h), r: 0.6, fill: '#2563eb', stroke: '#fff', 'stroke-width': 0.2 }, cap)
-  }
+  if (plan && tracker) tracker.setRoute(plan.path)
   if (selected) { const n = N.get(selected)!; svgEl('circle', { cx: sx(n), cy: sy(n), r: 1.2, fill: 'rgba(37,99,235,.18)', stroke: '#2563eb', 'stroke-width': 0.15 }, cap) }
   if (tapPoint) svgEl('circle', { cx: tapPoint.x, cy: -tapPoint.y, r: 0.8, fill: 'rgba(234,88,12,.25)', stroke: '#ea580c', 'stroke-width': 0.15 }, cap)
 
@@ -586,6 +588,7 @@ function checkin(n: GraphNode, quiet = false) {
   add({ type: 'checkin', node: n.id, from: st.here, steps: st.here ? taken : null, walkHeading: st.here ? round1(walkHeading) : null, heading: round1(heading) },
     quiet ? undefined : `Checked in at ${label(n)}${taken && st.here ? ` · ${taken} steps ≈ ${Math.round(taken * S!.stride)} m` : ''}`)
   lastCheckinSteps = steps.steps; walkSin = 0; walkCos = 0
+  resetLive(n)
   if (!quiet) closeSheet()
   info()
 }
@@ -828,13 +831,50 @@ function drawArrow() {
     arrowQueued = false
     const el = document.querySelector<SVGGElement>('#meArrow')
     if (!el) return
-    const here = lastHere ? N.get(lastHere) : null
-    if (!here || heading === null || compassOffset === null) { el.innerHTML = ''; return }
-    const b = wrap360(heading - compassOffset)
-    el.innerHTML = `<g transform="translate(${sx(here)} ${sy(here)}) rotate(${b.toFixed(1)})"><path d="M0,0 L-1.5,-3.6 A3.9,3.9 0 0 1 1.5,-3.6 Z" fill="rgba(37,99,235,.35)"/><path d="M0,-1.6 L-.55,-.55 L.55,-.55 Z" fill="#fff"/></g>`
+    const node = lastHere ? N.get(lastHere) : null
+    const p = live ?? node
+    if (!p) { el.innerHTML = ''; return }
+    const cone = heading !== null && compassOffset !== null
+      ? `<g transform="rotate(${wrap360(heading - compassOffset).toFixed(1)})"><path d="M0,0 L-1.5,-3.6 A3.9,3.9 0 0 1 1.5,-3.6 Z" fill="rgba(37,99,235,.35)"/></g>` : ''
+    el.innerHTML = `<g transform="translate(${p.x.toFixed(2)} ${(-p.y).toFixed(2)})"><circle class="youring" r="1.4" fill="rgba(37,99,235,.15)"/>${cone}<circle r=".6" fill="#2563eb" stroke="#fff" stroke-width=".2"/></g>`
   })
 }
 let lastHere: string | null = null
+
+// ---------------------------------------------------------------- live position between plaques
+// Like the "Where am I?" page: each step moves the dot. With the compass
+// calibrated, steps go the way you're facing, kept on the hallways (Tracker);
+// before that, they move you along the planned route.
+let tracker: Tracker | null = null
+let live: { x: number; y: number; a: string; b: string } | null = null
+let routeMeters = 0
+function resetLive(n: GraphNode) {
+  routeMeters = 0
+  const p = tracker?.fix(n.x, n.y, heading !== null && compassOffset !== null ? wrap360(heading - compassOffset) : null)
+  live = p ? { x: p.x, y: p.y, a: p.a, b: p.b } : null
+}
+function onStep() {
+  if (!lastHere) return
+  const stride = S!.stride
+  if (tracker?.pose && heading !== null && compassOffset !== null) {
+    const p = tracker.step(wrap360(heading - compassOffset), stride)
+    if (p) live = { x: p.x, y: p.y, a: p.a, b: p.b }
+  } else if (plan && plan.path.length > 1) {
+    routeMeters += stride
+    live = alongPath(plan.path, routeMeters)
+  }
+  drawArrow()
+}
+/** The point `m` meters along a path of nodes, and the edge it's on. */
+function alongPath(path: string[], m: number) {
+  for (let i = 1; i < path.length; i++) {
+    const a = N.get(path[i - 1])!, b = N.get(path[i])!
+    const L = Math.hypot(b.x - a.x, b.y - a.y)
+    if (m <= L || i === path.length - 1) { const f = L ? Math.min(1, m / L) : 0; return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, a: a.id, b: b.id } }
+    m -= L
+  }
+  return null
+}
 const round1 = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10)
 
 function textForm(title: string, placeholder: string, withPhoto: boolean, save: (text: string, photo?: string) => void) {
@@ -964,20 +1004,50 @@ function showFinish() {
   $('#pubGo').addEventListener('click', () => publish(r))
 }
 
+/** Done: finish the floor on the phone and publish it, in one tap (plus a confirm). */
+async function doneAndPublish() {
+  const r = finalize(S!, today())
+  const halls = g.edges.filter((e) => e.kind === 'corridor')
+  const walked = walkedEdges(status())
+  const pct = halls.length ? Math.round((100 * halls.filter((e) => walked.has(ekey(e.a, e.b))).length) / halls.length) : 0
+  if (!confirm(`Publish ${r.manifest.name}, floor ${r.floorId} to Novagator?\n\n${pct}% of hallways walked, ${r.plaques.length} plaques. You can walk more and publish again later.`)) return
+  const btn = $<HTMLButtonElement>('#doneBtn')
+  btn.disabled = true; btn.textContent = 'Publishing…'
+  const out = await sendPublish(r)
+  btn.disabled = false; btn.textContent = '✓ Done'
+  if (out.needCode) { openMenu(); showFinish(); $('#codeRow').hidden = false; $('#pubMsg').textContent = 'Enter the publish code, then Publish.'; return }
+  const sheet = $<HTMLDivElement>('#sheet')
+  sheet.hidden = false
+  sheet.innerHTML = out.ok
+    ? `<div class="sheetHead"><div><div class="sheetTitle">🎉 Published</div><div class="sheetSub">${esc(r.manifest.name)}, floor ${esc(r.floorId)} is on the Novagator home page now.</div></div><button class="x" id="sheetX" aria-label="Close">✕</button></div>
+       <a class="primary big openLink" href="${out.url}">Open it in Novagator →</a>`
+    : `<div class="sheetHead"><div><div class="sheetTitle">Couldn't publish</div><div class="sheetSub">${esc(out.error ?? '')}. Your walk is still saved on the phone. Try again in a moment, or Menu → Export zip.</div></div><button class="x" id="sheetX" aria-label="Close">✕</button></div>`
+  $('#sheetX').addEventListener('click', closeSheet)
+}
+
+async function sendPublish(r: ReturnType<typeof finalize>, code?: string): Promise<{ ok: boolean; url?: string; needCode?: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/publish', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ manifest: r.manifest, floorId: r.floorId, graphFile: r.graphFile, graph: r.graph, plaquesFile: r.plaquesFile, plaques: r.plaques, code }),
+    })
+    const out = await res.json().catch(() => ({}))
+    if (res.status === 403 && out.needCode) return { ok: false, needCode: true }
+    if (!res.ok) return { ok: false, error: out.error ?? `HTTP ${res.status}` }
+    try { localStorage.setItem('novagator.published', String(Date.now())) } catch { /* private mode */ }
+    return { ok: true, url: out.url }
+  } catch (e) { return { ok: false, error: (e as Error).message } }
+}
+
 async function publish(r: ReturnType<typeof finalize>) {
   const msg = $('#pubMsg'), btn = $<HTMLButtonElement>('#pubGo')
   btn.disabled = true
   msg.className = 'msg'
   msg.textContent = 'Publishing…'
   try {
-    const res = await fetch('/api/publish', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ manifest: r.manifest, floorId: r.floorId, graphFile: r.graphFile, graph: r.graph, plaquesFile: r.plaquesFile, plaques: r.plaques, code: $<HTMLInputElement>('#pubCode').value || undefined }),
-    })
-    const out = await res.json().catch(() => ({}))
-    if (res.status === 403 && out.needCode) { $('#codeRow').hidden = false; msg.textContent = 'Enter the publish code.'; return }
-    if (!res.ok) throw new Error(out.error ?? `HTTP ${res.status}`)
-    try { localStorage.setItem('novagator.published', String(Date.now())) } catch { /* private mode */ }
+    const out = await sendPublish(r, $<HTMLInputElement>('#pubCode').value || undefined)
+    if (out.needCode) { $('#codeRow').hidden = false; msg.textContent = 'Enter the publish code.'; return }
+    if (!out.ok) throw new Error(out.error)
     msg.className = 'msg ok'
     msg.innerHTML = `Published. It's on the Novagator home page now. <a href="${out.url}">Open ${esc(r.manifest.name)} →</a>`
   } catch (e) {
