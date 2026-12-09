@@ -782,7 +782,13 @@ function askDoor(target: GraphNode, doors: { door: GraphNode; hall: GraphNode; f
     svgEl('circle', { cx: sx(d.door), cy: sy(d.door), r: 1.3, fill: '#ea580c', stroke: '#fff', 'stroke-width': 0.25 }, c)
     svgEl('text', { x: sx(d.door), y: sy(d.door) + 0.45, 'font-size': 1.3, 'text-anchor': 'middle', fill: '#fff', 'font-weight': 700 }, c).textContent = String.fromCharCode(65 + i)
   })
-  fm.fitPoints([...doors.map((d) => d.door), target], 6)
+  // Fit the doors into the part of the map the question sheet doesn't cover:
+  // an extra point below them pushes them up into the top half.
+  const pts = [...doors.map((d) => d.door), target]
+  const ys = pts.map((p) => p.y), xs = pts.map((p) => p.x)
+  const span = Math.max(...ys) - Math.min(...ys)
+  fm.fitPoints([...pts, { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.min(...ys) - span - 14 }], 5)
+  $('#nextStep').hidden = true
   const sheet = $<HTMLDivElement>('#sheet')
   sheet.hidden = false
   sheet.innerHTML = `
@@ -795,6 +801,7 @@ function askDoor(target: GraphNode, doors: { door: GraphNode; hall: GraphNode; f
       const i = Number(b.dataset.i)
       marks.innerHTML = ''
       sheet.hidden = true
+      $('#nextStep').hidden = false
       doorChoiceOpen = false
       res(i >= 0 ? doors[i] : null)
     }))
