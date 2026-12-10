@@ -107,7 +107,7 @@ text {{ fill:#374151; text-anchor:middle; font-family:system-ui,sans-serif; }}
 <li>Open this page on your iPhone (or copy the link and send it to yourself) and tap <b>Start walkthrough</b>.</li>
 <li>Tap <b>Start walking</b> and walk up to any room-number plaque. The app finds you and plans a route through every hallway.</li>
 <li>Follow the blue route with the camera pointed at the plaques. Each one logs itself and the map fills in green. Hit a locked door? Tap <b>🔒 Locked</b> and the route re-plans.</li>
-<li>Menu → <b>Finish &amp; publish to Novagator</b>. The floor appears on novagator.vercel.app.</li>
+<li>Tap <b>✓ Done</b> when you're finished. The floor appears on novagator.vercel.app.</li>
 </ol><p class="legend">Map: grey = hallways, blue = rooms, teal = restrooms, purple = stairs, green dots = doors, orange = guesses.</p></section>
 </main>
 <script>

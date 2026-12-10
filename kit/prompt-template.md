@@ -12,12 +12,12 @@ This work happens in two stages, with a walk through the building in between. Id
 | **1 · Draft** | Floor plan(s): PDF or images | The draft map as a **walkthrough page** (an artifact with a "Start walkthrough" button), a picture of it over the plan, and `<id>-draft.zip` as a backup |
 | **2 · Finalize** (only if they didn't publish from the phone) | A walkthrough zip from the capture app (contains `walkthrough.json`), ideally the floor plan again | `<id>.zip`: the finished building folder, ready to drop into the app |
 
-Usually there is no Stage 2: the capture app finishes the floor on the phone and publishes it to the site (**Finish & publish**). Stage 2 is for when they chose **Export zip** instead.
+Usually there is no Stage 2: the capture app finishes the floor on the phone and publishes it to the site (the **Done** button). Stage 2 is for when they chose **Export zip** instead.
 
 **How to tell which stage:** if any attachment is (or contains) `walkthrough.json`, do Stage 2. If there are only floor plans, do Stage 1. If there's neither, ask for the floor plan.
 <!-- /full -->
 <!-- newfloor -->
-**What to do with the floor plan they sent with this message:** turn it into a draft map (Stage 1 below) and give it back as a **walkthrough page**: an artifact with the draft drawn on it and a **Start walkthrough** button. That button opens Novagator's capture app on their phone with the draft loaded. They walk the floor, press **Finish & publish**, and the floor goes live on https://novagator.vercel.app with no further help from you. If no floor plan is attached, ask for one.
+**What to do with the floor plan they sent with this message:** turn it into a draft map (Stage 1 below) and give it back as a **walkthrough page**: an artifact with the draft drawn on it and a **Start walkthrough** button. That button opens Novagator's capture app on their phone with the draft loaded. They walk the floor, tap **Done**, and the floor goes live on https://novagator.vercel.app with no further help from you. If no floor plan is attached, ask for one.
 <!-- /newfloor -->
 
 Work in your code sandbox (Python and Node). Look at images with your image viewer whenever you need to read the plan; don't guess at what a region shows. If you have no sandbox, do the same steps by hand and give the files as code blocks, but say clearly that the validator couldn't be run.

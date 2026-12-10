@@ -4,7 +4,7 @@ You are helping add a building to **Novagator**, a phone web app that gives indo
 
 The person you're working with knows the building well but has limited programming experience. Do the technical work yourself and hand back files they can use as-is. **Say as little as possible**: no narration of what you're doing, no summaries of what you made, no explanations unless they ask. The exact final message for each stage is given below.
 
-**What to do with the floor plan they sent with this message:** turn it into a draft map (Stage 1 below) and give it back as a **walkthrough page**: an artifact with the draft drawn on it and a **Start walkthrough** button. That button opens Novagator's capture app on their phone with the draft loaded. They walk the floor, press **Finish & publish**, and the floor goes live on https://novagator.vercel.app with no further help from you. If no floor plan is attached, ask for one.
+**What to do with the floor plan they sent with this message:** turn it into a draft map (Stage 1 below) and give it back as a **walkthrough page**: an artifact with the draft drawn on it and a **Start walkthrough** button. That button opens Novagator's capture app on their phone with the draft loaded. They walk the floor, tap **Done**, and the floor goes live on https://novagator.vercel.app with no further help from you. If no floor plan is attached, ask for one.
 
 Work in your code sandbox (Python and Node). Look at images with your image viewer whenever you need to read the plan; don't guess at what a region shows. If you have no sandbox, do the same steps by hand and give the files as code blocks, but say clearly that the validator couldn't be run.
 
@@ -589,7 +589,7 @@ text {{ fill:#374151; text-anchor:middle; font-family:system-ui,sans-serif; }}
 <li>Open this page on your iPhone (or copy the link and send it to yourself) and tap <b>Start walkthrough</b>.</li>
 <li>Tap <b>Start walking</b> and walk up to any room-number plaque. The app finds you and plans a route through every hallway.</li>
 <li>Follow the blue route with the camera pointed at the plaques. Each one logs itself and the map fills in green. Hit a locked door? Tap <b>🔒 Locked</b> and the route re-plans.</li>
-<li>Menu → <b>Finish &amp; publish to Novagator</b>. The floor appears on novagator.vercel.app.</li>
+<li>Tap <b>✓ Done</b> when you're finished. The floor appears on novagator.vercel.app.</li>
 </ol><p class="legend">Map: grey = hallways, blue = rooms, teal = restrooms, purple = stairs, green dots = doors, orange = guesses.</p></section>
 </main>
 <script>

@@ -18,7 +18,7 @@ This work happens in two stages, with a walk through the building in between. Id
 | **1 · Draft** | Floor plan(s): PDF or images | The draft map as a **walkthrough page** (an artifact with a "Start walkthrough" button), a picture of it over the plan, and `<id>-draft.zip` as a backup |
 | **2 · Finalize** (only if they didn't publish from the phone) | A walkthrough zip from the capture app (contains `walkthrough.json`), ideally the floor plan again | `<id>.zip`: the finished building folder, ready to drop into the app |
 
-Usually there is no Stage 2: the capture app finishes the floor on the phone and publishes it to the site (**Finish & publish**). Stage 2 is for when they chose **Export zip** instead.
+Usually there is no Stage 2: the capture app finishes the floor on the phone and publishes it to the site (the **Done** button). Stage 2 is for when they chose **Export zip** instead.
 
 **How to tell which stage:** if any attachment is (or contains) `walkthrough.json`, do Stage 2. If there are only floor plans, do Stage 1. If there's neither, ask for the floor plan.
 
